@@ -1,6 +1,6 @@
 -- ==============================================================================
--- ⚡ ZUNO ENGINE - TCS (The Classic Soccer) • PROFESSIONAL EDITION v3.2
--- AutoBall Aprimorado + BF Anti-Leak + Painel Interativo (Xeno / Luau)
+-- ⚡ ZUNO ENGINE - TCS (The Classic Soccer) • PROFESSIONAL EDITION v3.3
+-- AutoBall + BF Anti-Leak + Drible/Condução Suave + Painel Interativo
 -- ==============================================================================
 
 local Players = game:GetService("Players")
@@ -8,6 +8,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
+local Debris = game:GetService("Debris")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
@@ -30,14 +31,20 @@ local ZunoConfig = {
     },
     Combat = {
         Reach = 95,
-        AutoBall = false,       -- Vai até a bola e assume o controle
-        AntiLeak = true,        -- Evita a bola escapar / sair voando
+        LegReach = 10,          -- Alcance da perna para drible/toque suave[cite: 7]
+        MaxDribblePush = 50,    -- Força máxima do drible/condução suave[cite: 7]
+        AutoBall = false,       -- Busca e domina a bola
+        SmoothDribble = true,   -- Condução/drible suave pelas pernas[cite: 7]
+        AntiLeak = true,        -- Evita a bola escapar / vazar
+        AutoKickOnRange = false,-- Chuta automático quando fora do AutoBall
+        KickDistance = 25,
         PowerShot = false,
         ShotPower = 180,
-        HoldDistance = 2.1,     -- Distância na frente do personagem (studs)
-        HoldHeight = -0.6,      -- Altura relativa ao HumanoidRootPart
+        HoldDistance = 2.1,
+        HoldHeight = -0.6,
         ControlSmoothness = 0.72,
-        UpdateInterval = 0.02
+        UpdateInterval = 0.02,
+        BallNames = { "TPS", "ESA", "MRS", "PRS", "MPS", "BALL", "BOLA", "MATCHBALL", "SOCCERBALL" } --[cite: 5, 6, 7]
     },
     Movement = {
         AutoFollow = false,
@@ -45,20 +52,51 @@ local ZunoConfig = {
         FollowSpeed = 42
     },
     Visuals = {
-        BallESP = true
+        BallESP = true,
+        ShowReachSphere = false
     }
 }
 
 -- ==============================================================================
--- CACHE E BUSCA OTIMIZADA DA BOLA NO TCS
+-- CACHE DE BOLAS, PERNAS E VISUAIS
 -- ==============================================================================
+local BALL_NAME_SET = {}
+for _, name in ipairs(ZunoConfig.Combat.BallNames) do
+    BALL_NAME_SET[name:upper()] = true
+end
+
+local ballsCache = {}
 local cachedBall = nil
 local lastBallSearch = 0
 local lastBallControl = 0
+local lastKickTime = 0
+local legParts = {}
 local ballHighlight = nil
+local reachSphere = nil
 
 local function IsValidBall(obj)
     return obj and obj:IsA("BasePart") and obj.Parent ~= nil and not obj.Anchored and obj.Size.Magnitude < 12
+end
+
+local function RefreshBalls(force)
+    local now = os.clock()
+    if not force and (now - lastBallSearch) < 0.4 then
+        return ballsCache
+    end
+    lastBallSearch = now
+
+    table.clear(ballsCache)
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and not obj.Anchored and obj.Size.Magnitude < 12 then
+            local upperName = obj.Name:upper()
+            local lowerName = obj.Name:lower()
+            if BALL_NAME_SET[upperName] or lowerName:find("ball") or lowerName:find("bola") then
+                table.insert(ballsCache, obj)
+            end
+        end
+    end
+
+    return ballsCache
 end
 
 local function FindBall()
@@ -66,27 +104,48 @@ local function FindBall()
         return cachedBall
     end
 
-    local now = os.clock()
-    if now - lastBallSearch < 0.35 then
-        return nil
-    end
-    lastBallSearch = now
-
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if obj:IsA("BasePart") then
-            local name = obj.Name:lower()
-            if name:find("ball") or name:find("bola") or name == "matchball" then
-                if IsValidBall(obj) then
-                    cachedBall = obj
-                    return obj
-                end
-            end
+    local list = RefreshBalls(false)
+    for _, b in ipairs(list) do
+        if IsValidBall(b) then
+            cachedBall = b
+            return b
         end
     end
 
     cachedBall = nil
     return nil
 end
+
+local function RefreshLegs()
+    table.clear(legParts)
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    local rightLegs = { "Right Leg", "RightLowerLeg", "RightFoot", "RightUpperLeg" }
+    local leftLegs = { "Left Leg", "LeftLowerLeg", "LeftFoot", "LeftUpperLeg" }
+
+    for _, name in ipairs(rightLegs) do
+        local part = char:FindFirstChild(name)
+        if part and part:IsA("BasePart") then
+            table.insert(legParts, part)
+            break
+        end
+    end
+
+    for _, name in ipairs(leftLegs) do
+        local part = char:FindFirstChild(name)
+        if part and part:IsA("BasePart") then
+            table.insert(legParts, part)
+            break
+        end
+    end
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.4)
+    RefreshLegs()
+end)
+RefreshLegs()
 
 local function UpdateBallESP(ball)
     if not ZunoConfig.Visuals.BallESP or not ball then
@@ -111,6 +170,32 @@ local function UpdateBallESP(ball)
     end
 
     ballHighlight.Enabled = true
+end
+
+local function UpdateReachSphere(rootPart)
+    if not ZunoConfig.Visuals.ShowReachSphere or not rootPart then
+        if reachSphere then
+            reachSphere:Destroy()
+            reachSphere = nil
+        end
+        return
+    end
+
+    if not reachSphere then
+        reachSphere = Instance.new("Part")
+        reachSphere.Name = "ZunoReachSphere"
+        reachSphere.Shape = Enum.PartType.Ball
+        reachSphere.Anchored = true
+        reachSphere.CanCollide = false
+        reachSphere.Transparency = 0.72
+        reachSphere.Material = Enum.Material.ForceField
+        reachSphere.Color = ZunoConfig.Theme.Accent
+        reachSphere.Parent = Workspace
+    end
+
+    local diameter = ZunoConfig.Combat.LegReach * 2
+    reachSphere.Size = Vector3.new(diameter, diameter, diameter)
+    reachSphere.Position = rootPart.Position
 end
 
 -- ==============================================================================
@@ -143,8 +228,8 @@ end
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 540, 0, 395)
-MainFrame.Position = UDim2.new(0.5, -270, 0.5, -197)
+MainFrame.Size = UDim2.new(0, 550, 0, 415)
+MainFrame.Position = UDim2.new(0.5, -275, 0.5, -207)
 MainFrame.BackgroundColor3 = ZunoConfig.Theme.Background
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
@@ -173,7 +258,7 @@ local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(0.52, 0, 1, 0)
 TitleLabel.Position = UDim2.new(0.03, 0, 0, 0)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "⚡ ZUNO ENGINE • AUTOBALL v3.2"
+TitleLabel.Text = "⚡ ZUNO ENGINE • DRIBLE + AUTOBALL v3.3"
 TitleLabel.TextColor3 = ZunoConfig.Theme.Accent
 TitleLabel.Font = Enum.Font.GothamBold
 TitleLabel.TextSize = 14
@@ -221,7 +306,7 @@ local LiveInfoLabel = Instance.new("TextLabel")
 LiveInfoLabel.Size = UDim2.new(1, -16, 1, 0)
 LiveInfoLabel.Position = UDim2.new(0, 8, 0, 0)
 LiveInfoLabel.BackgroundTransparency = 1
-LiveInfoLabel.Text = "Bola: Buscando... | AutoBall: OFF | Anti-Leak: ON"
+LiveInfoLabel.Text = "Bola: Buscando... | AutoBall: OFF | Drible: ON | Anti-Leak: ON"
 LiveInfoLabel.TextColor3 = ZunoConfig.Theme.SubText
 LiveInfoLabel.Font = Enum.Font.GothamMedium
 LiveInfoLabel.TextSize = 12
@@ -307,7 +392,7 @@ local function CreateTabButton(text, posScale, widthScale, targetTab)
     return btn
 end
 
-local btnCombat = CreateTabButton("AUTOBALL & BF", 0, 0.34, CombatTab)
+local btnCombat = CreateTabButton("DRIBLE & AUTOBALL", 0, 0.34, CombatTab)
 CreateTabButton("MOVEMENT", 0.34, 0.33, MovementTab)
 CreateTabButton("VISUALS", 0.67, 0.33, VisualsTab)
 SelectTab(CombatTab, btnCombat)
@@ -457,6 +542,10 @@ AddToggle(CombatTab, "AutoBall (Busca e Domina a Bola)", false, function(state)
     ZunoConfig.Combat.AutoBall = state
 end)
 
+AddToggle(CombatTab, "Drible / Condução Suave (Pernas)", ZunoConfig.Combat.SmoothDribble, function(state)
+    ZunoConfig.Combat.SmoothDribble = state
+end)
+
 AddToggle(CombatTab, "Anti-Leak (Trava Vazamento da Bola)", ZunoConfig.Combat.AntiLeak, function(state)
     ZunoConfig.Combat.AntiLeak = state
 end)
@@ -465,15 +554,23 @@ AddToggle(CombatTab, "Power Shot (Clique Esquerdo Chuta)", false, function(state
     ZunoConfig.Combat.PowerShot = state
 end)
 
-AddNumberInput(CombatTab, "Reach / Alcance (Studs)", ZunoConfig.Combat.Reach, 5, 250, function(val)
+AddNumberInput(CombatTab, "Reach Geral / Busca (Studs)", ZunoConfig.Combat.Reach, 5, 250, function(val)
     ZunoConfig.Combat.Reach = val
+end)
+
+AddNumberInput(CombatTab, "Alcance do Drible / Perna (Studs)", ZunoConfig.Combat.LegReach, 2, 50, function(val)
+    ZunoConfig.Combat.LegReach = val
+end)
+
+AddNumberInput(CombatTab, "Força Máxima do Drible (MaxPush)", ZunoConfig.Combat.MaxDribblePush, 5, 140, function(val)
+    ZunoConfig.Combat.MaxDribblePush = val
 end)
 
 AddNumberInput(CombatTab, "Distância na Frente (Studs)", ZunoConfig.Combat.HoldDistance, 1.0, 6.0, function(val)
     ZunoConfig.Combat.HoldDistance = val
 end)
 
-AddNumberInput(CombatTab, "Suavidade (0.1 leve / 1.0 firme)", ZunoConfig.Combat.ControlSmoothness, 0.1, 1.0, function(val)
+AddNumberInput(CombatTab, "Suavidade BF (0.1 leve / 1.0 firme)", ZunoConfig.Combat.ControlSmoothness, 0.1, 1.0, function(val)
     ZunoConfig.Combat.ControlSmoothness = val
 end)
 
@@ -481,9 +578,10 @@ AddNumberInput(CombatTab, "Força do Power Shot", ZunoConfig.Combat.ShotPower, 4
     ZunoConfig.Combat.ShotPower = val
 end)
 
-AddButton(CombatTab, "Resetar Bola / Recalcular Alvo", "RE-SCAN", function()
+AddButton(CombatTab, "Atualizar Bolas / Pernas", "REFRESH", function()
     cachedBall = nil
-    FindBall()
+    RefreshBalls(true)
+    RefreshLegs()
 end)
 
 AddToggle(MovementTab, "AutoFollow (Seguir Bola)", false, function(state)
@@ -504,6 +602,13 @@ AddToggle(VisualsTab, "Ball ESP (Destacar Bola)", ZunoConfig.Visuals.BallESP, fu
     if b then UpdateBallESP(b) end
 end)
 
+AddToggle(VisualsTab, "Esfera de Alcance do Drible", ZunoConfig.Visuals.ShowReachSphere, function(state)
+    ZunoConfig.Visuals.ShowReachSphere = state
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    UpdateReachSphere(hrp)
+end)
+
 -- ==============================================================================
 -- VISIBILIDADE DO MENU
 -- ==============================================================================
@@ -522,29 +627,72 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end)
 
 -- ==============================================================================
--- LÓGICA DO AUTOBALL + BF ANTI-LEAK
+-- DRIBLE SUAVE PELAS PERNAS + AUTOBALL + BF ANTI-LEAK
 -- ==============================================================================
+local function ApplySmoothLegDribble()
+    if #legParts == 0 then
+        RefreshLegs()
+    end
+    if #legParts == 0 then return end
+
+    local list = RefreshBalls(false)
+    for _, ball in ipairs(list) do
+        if IsValidBall(ball) then
+            for _, leg in ipairs(legParts) do
+                if leg and leg.Parent then
+                    local dist = (ball.Position - leg.Position).Magnitude
+                    if dist <= ZunoConfig.Combat.LegReach then
+                        pcall(function()
+                            local dir = (ball.Position - leg.Position).Unit
+                            local push = math.clamp(
+                                ZunoConfig.Combat.MaxDribblePush * (1 - (dist / ZunoConfig.Combat.LegReach)),
+                                0,
+                                ZunoConfig.Combat.MaxDribblePush
+                            )
+                            ball.AssemblyLinearVelocity = dir * push
+                            if ZunoConfig.Combat.AntiLeak then
+                                ball.AssemblyAngularVelocity = ball.AssemblyAngularVelocity * 0.25
+                            end
+                        end)
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function MovePlayerTowardBall(ball, rootPart, dt)
     local flatBallPos = Vector3.new(ball.Position.X, rootPart.Position.Y, ball.Position.Z)
     local toBall = flatBallPos - rootPart.Position
     local distFlat = toBall.Magnitude
 
-    if distFlat > (ZunoConfig.Combat.HoldDistance + 1.1) then
+    if distFlat > (ZunoConfig.Combat.HoldDistance + 1.0) then
         local dir = toBall.Unit
         local moveSpeed = math.max(ZunoConfig.Movement.FollowSpeed, 38)
         local step = dir * math.min(distFlat - ZunoConfig.Combat.HoldDistance, moveSpeed * dt)
         local newPos = rootPart.Position + step
         rootPart.CFrame = CFrame.lookAt(newPos, Vector3.new(flatBallPos.X, rootPart.Position.Y, flatBallPos.Z))
-        return false -- Ainda se aproximando
+        return false
     end
 
-    return true -- Já está perto o suficiente para conduzir
+    return true
 end
 
 local function ApplyAutoBallControl(ball, rootPart, dt)
     local isShooting = ZunoConfig.Combat.PowerShot and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     if isShooting then
         pcall(function()
+            local bv = ball:FindFirstChildOfClass("BodyVelocity")
+            if bv then
+                bv.Velocity = (Camera.CFrame.LookVector * ZunoConfig.Combat.ShotPower) + Vector3.new(0, 22, 0)
+            else
+                local newBv = Instance.new("BodyVelocity")
+                newBv.Velocity = (Camera.CFrame.LookVector * ZunoConfig.Combat.ShotPower) + Vector3.new(0, 22, 0)
+                newBv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                newBv.Parent = ball
+                Debris:AddItem(newBv, 0.1)
+            end
             ball.AssemblyLinearVelocity = (Camera.CFrame.LookVector * ZunoConfig.Combat.ShotPower) + Vector3.new(0, 22, 0)
         end)
         return
@@ -585,8 +733,8 @@ local function ApplyAutoBallControl(ball, rootPart, dt)
     pcall(function()
         ball.CFrame = CFrame.new(nextPos)
         if ZunoConfig.Combat.AntiLeak then
-            ball.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-            ball.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+            ball.AssemblyLinearVelocity = Vector3.zero
+            ball.AssemblyAngularVelocity = Vector3.zero
         else
             ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity * 0.25
             ball.AssemblyAngularVelocity = ball.AssemblyAngularVelocity * 0.25
@@ -602,16 +750,22 @@ RunService.RenderStepped:Connect(function(dt)
     local ball = FindBall()
 
     UpdateBallESP(ball)
+    UpdateReachSphere(rootPart)
 
     if not rootPart then
         LiveInfoLabel.Text = "Aguardando personagem..."
         return
     end
 
+    if ZunoConfig.Combat.SmoothDribble and not ZunoConfig.Combat.AutoBall then
+        ApplySmoothLegDribble()
+    end
+
     if not ball then
         LiveInfoLabel.Text = string.format(
-            "Bola: Não encontrada | AutoBall: %s | Anti-Leak: %s",
+            "Bola: Não encontrada | AutoBall: %s | Drible: %s | Anti-Leak: %s",
             ZunoConfig.Combat.AutoBall and "ON" or "OFF",
+            ZunoConfig.Combat.SmoothDribble and "ON" or "OFF",
             ZunoConfig.Combat.AntiLeak and "ON" or "OFF"
         )
         return
@@ -621,10 +775,11 @@ RunService.RenderStepped:Connect(function(dt)
     local inReach = distance <= ZunoConfig.Combat.Reach
 
     LiveInfoLabel.Text = string.format(
-        "Distância: %.1f st | Alcance: %s | AutoBall: %s | Anti-Leak: %s",
+        "Dist: %.1f st | %s | AutoBall: %s | Drible: %s | Anti-Leak: %s",
         distance,
-        inReach and "OK" or "FORA",
+        inReach and "IN REACH" or "OUT",
         ZunoConfig.Combat.AutoBall and "ON" or "OFF",
+        ZunoConfig.Combat.SmoothDribble and "ON" or "OFF",
         ZunoConfig.Combat.AntiLeak and "ON" or "OFF"
     )
     LiveInfoLabel.TextColor3 = inReach and ZunoConfig.Theme.Text or ZunoConfig.Theme.Warning
@@ -647,4 +802,4 @@ RunService.RenderStepped:Connect(function(dt)
     end
 end)
 
-print("🚀 [ZUNO ENGINE] v3.2 carregado! AutoBall + BF Anti-Leak pronto.")
+print("🚀 [ZUNO ENGINE] v3.3 carregado! AutoBall + BF Anti-Leak + Drible Suave ativo.")
