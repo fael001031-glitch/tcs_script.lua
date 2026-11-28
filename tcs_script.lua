@@ -66,7 +66,7 @@ local defaultFOV = 70
 local rgbHue = 0
 local rgbConnection = nil
 local magneticWelds = {}
-local bn = {TPS = true, ESA = true, MRS = true, PRS = true, MPS = true, SSS = true, AIFA = true, RBZ = true}
+local bn = {TPS = true, ESA = true, MRS = true, PRS = true, MPS = true, SSS = true, AIFA = true, RBZ = true, Ball = true, Football = true, SoccerBall = true}
 local tpsAlertActive = false
 local tpsAlertGui = nil
 local tpsDistance = 0
@@ -92,12 +92,23 @@ Player.CharacterAdded:Connect(function()
 end)
 updateChar()
 
+local function isBallPart(v)
+    if not v or not v:IsA("BasePart") then return false end
+    if bn[v.Name] then return true end
+    if cfg.trainingMode and v.Name == "TrainingBall" then return true end
+    if v.Parent and (v.Parent.Name == "Ball" or v.Parent.Name == "Football" or v.Parent.Name == "SoccerBall" or v.Parent.Name == "TPS") and v:IsA("Part") then
+        return true
+    end
+    return false
+end
+
 local function findClosestBall()
+    if not hrp or not hrp.Parent then updateChar() end
     if not hrp or not hrp.Parent then return nil end
     local closest = nil
     local closeDist = math.huge
     for _, v in ipairs(Workspace:GetDescendants()) do
-        if v:IsA("BasePart") and (v.Name == "TPS" or bn[v.Name] or (cfg.trainingMode and v.Name == "TrainingBall")) then
+        if isBallPart(v) then
             local d = (v.Position - hrp.Position).Magnitude
             if d < closeDist then 
                 closeDist = d
@@ -109,6 +120,7 @@ local function findClosestBall()
 end
 
 local function findClosestTPS()
+    if not hrp or not hrp.Parent then updateChar() end
     if not hrp or not hrp.Parent then return nil end
     local closest = nil
     local closeDist = math.huge
@@ -127,12 +139,13 @@ end
 local function rb()
     if tick() - lr < cfg.cd then return end
     lr = tick()
-    balls = {}
+    local found = {}
     for _, v in ipairs(Workspace:GetDescendants()) do
-        if v:IsA("BasePart") and (bn[v.Name] or (cfg.trainingMode and v.Name == "TrainingBall")) then 
-            table.insert(balls, v) 
+        if isBallPart(v) then 
+            table.insert(found, v) 
         end
     end
+    balls = found
 end
 
 local function gp(c)
@@ -172,6 +185,34 @@ local function tp()
     local cl = findClosestBall()
     if cl then 
         h.CFrame = cl.CFrame * CFrame.new(0, 3, 0)
+    end
+end
+
+local lastReachTouchTime = 0
+local function applyReachTouch(ball, bodyPart)
+    if not ball or not ball.Parent or not bodyPart or not bodyPart.Parent then return end
+    if firetouchinterest then
+        pcall(function()
+            firetouchinterest(ball, bodyPart, 0)
+            firetouchinterest(ball, bodyPart, 1)
+        end)
+    end
+    if tick() - lastReachTouchTime >= 0.08 then
+        lastReachTouchTime = tick()
+        pcall(function()
+            if not ball.Anchored then
+                local dir = (ball.Position - bodyPart.Position)
+                if dir.Magnitude > 0.01 then
+                    local pushDir = Vector3.new(dir.X, 0.15, dir.Z).Unit
+                    local currentVel = ball.AssemblyLinearVelocity
+                    ball.AssemblyLinearVelocity = Vector3.new(
+                        pushDir.X * 22 + currentVel.X * 0.4,
+                        math.max(currentVel.Y, 6),
+                        pushDir.Z * 22 + currentVel.Z * 0.4
+                    )
+                end
+            end
+        end)
     end
 end
 
@@ -246,19 +287,22 @@ local function doMagneticBall()
     
     for _, ball in ipairs(balls) do
         if ball and ball.Parent then
-            local dist = (ball.Position - hrp.Position).Magnitude
+            local flatBallPos = Vector3.new(ball.Position.X, 0, ball.Position.Z)
+            local flatHrpPos = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
+            local dist = (flatBallPos - flatHrpPos).Magnitude
             if dist <= cfg.reach + 15 and dist > 2 then
-                local direction = (hrp.Position - ball.Position).Unit
+                local direction = (flatHrpPos - flatBallPos).Unit
                 local strength = math.min(cfg.magneticStrength / math.max(dist, 3) * 2, 25)
                 pcall(function()
                     local bv = ball:FindFirstChild("CLB_Mag")
                     if not bv then
                         bv = Instance.new("BodyVelocity")
                         bv.Name = "CLB_Mag"
-                        bv.MaxForce = Vector3.new(25000, 25000, 25000)
+                        bv.MaxForce = Vector3.new(25000, 0, 25000)
                         bv.Parent = ball
                     end
-                    bv.Velocity = direction * strength
+                    bv.MaxForce = Vector3.new(25000, 0, 25000)
+                    bv.Velocity = Vector3.new(direction.X * strength, 0, direction.Z * strength)
                 end)
             else
                 pcall(function()
@@ -876,8 +920,11 @@ addToggle(controlTab, "AutoBall", cfg.magneticEnabled, function(val)
     cfg.magneticEnabled = val
     if val then rb() end
     if not val then
-        for ball, _ in pairs(magneticWelds) do
-            if ball and ball.Parent then ball.CanCollide = true end
+        for _, ball in ipairs(balls) do
+            pcall(function()
+                local bv = ball and ball:FindFirstChild("CLB_Mag")
+                if bv then bv:Destroy() end
+            end)
         end
         magneticWelds = {}
     end
@@ -1264,13 +1311,13 @@ RunService.RenderStepped:Connect(function(delta)
             end
         end
 
-        if cfg.touch and firetouchinterest then
+        if cfg.touch then
             local ch = Player.Character
             if ch then
                 for _, pt in ipairs(gp(ch)) do
                     for _, b in ipairs(balls) do
                         if b and b.Parent and (b.Position - pt.Position).Magnitude <= cfg.reach then
-                            pcall(function() firetouchinterest(b, pt, 0); firetouchinterest(b, pt, 1) end)
+                            applyReachTouch(b, pt)
                             if cfg.kickOn and cfg.kick > 0 then tryPowerKick(b) end
                         end
                     end
@@ -1373,7 +1420,7 @@ task.spawn(function()
         if not cfg.magneticEnabled then
             for _, ball in ipairs(balls) do
                 pcall(function()
-                    local bv = ball:FindFirstChild("CLB_Mag")
+                    local bv = ball and ball:FindFirstChild("CLB_Mag")
                     if bv then bv:Destroy() end
                 end)
             end
