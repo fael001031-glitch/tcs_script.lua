@@ -70,6 +70,7 @@ local rgbConnection = nil
 local magneticWelds = {}
 local partOriginalSizes = {}
 local lastBallTouchImpulse = setmetatable({}, { __mode = "k" })
+local lastToolTriggerTime = 0
 local footPartNames = {
     RightFoot = true,
     LeftFoot = true,
@@ -239,6 +240,58 @@ local function getHeadPart(c)
     return hrp
 end
 
+-- Aciona Tools equipadas (ou na Backpack) e firetouchinterest sem puxar a bola pro personagem
+local function triggerToolsAndTouches(ball, sourceParts)
+    if not ball or not ball.Parent then return end
+    local now = tick()
+    if now - lastToolTriggerTime < 0.12 then return end
+    lastToolTriggerTime = now
+
+    if char and char.Parent then
+        local activeTool = char:FindFirstChildOfClass("Tool")
+        if not activeTool then
+            local backpack = Player:FindFirstChildOfClass("Backpack")
+            if backpack then
+                activeTool = backpack:FindFirstChildOfClass("Tool")
+                if activeTool and humanoid and humanoid.Parent then
+                    pcall(function()
+                        humanoid:EquipTool(activeTool)
+                    end)
+                end
+            end
+        end
+
+        if activeTool and activeTool.Parent then
+            pcall(function()
+                if activeTool.Activate then
+                    activeTool:Activate()
+                end
+            end)
+            if firetouchinterest then
+                for _, desc in ipairs(activeTool:GetDescendants()) do
+                    if desc:IsA("BasePart") then
+                        pcall(function()
+                            firetouchinterest(ball, desc, 0)
+                            firetouchinterest(ball, desc, 1)
+                        end)
+                    end
+                end
+            end
+        end
+    end
+
+    if firetouchinterest and sourceParts then
+        for _, pt in ipairs(sourceParts) do
+            if pt and pt.Parent then
+                pcall(function()
+                    firetouchinterest(ball, pt, 0)
+                    firetouchinterest(ball, pt, 1)
+                end)
+            end
+        end
+    end
+end
+
 -- Aplica impulso suave pra fora (nunca puxa a bola pro pé ou cabeça)
 local function applyOutwardImpulse(ball, originPart, moveDir, speedHoriz, boostY, maxY)
     if not ball or not ball.Parent or ball.Anchored then return end
@@ -316,27 +369,24 @@ local function doReach()
         if b and b.Parent then
             local inReach = (b.Position - hrp.Position).Magnitude <= cfg.reach
             local matchedPart = hrp
+            local inRangeParts = {}
 
-            if not inReach then
-                for _, pt in ipairs(parts) do
-                    if (b.Position - pt.Position).Magnitude <= cfg.reach then
+            if inReach then
+                table.insert(inRangeParts, hrp)
+            end
+
+            for _, pt in ipairs(parts) do
+                if (b.Position - pt.Position).Magnitude <= cfg.reach then
+                    if not inReach then
                         inReach = true
                         matchedPart = pt
-                        break
                     end
+                    table.insert(inRangeParts, pt)
                 end
             end
 
             if inReach then
-                if firetouchinterest then
-                    for _, pt in ipairs(parts) do
-                        pcall(function()
-                            firetouchinterest(b, pt, 0)
-                            firetouchinterest(b, pt, 1)
-                        end)
-                    end
-                end
-
+                triggerToolsAndTouches(b, inRangeParts)
                 applyOutwardImpulse(b, matchedPart, moveDir, 22, 1.5, 11)
 
                 if cfg.kickOn and cfg.kick > 0 then
@@ -364,18 +414,23 @@ local function doBigfoot()
         if b and b.Parent then
             local closestFoot = nil
             local closestDist = math.huge
+            local feetInReach = {}
 
             for _, foot in ipairs(feet) do
                 if foot and foot.Parent then
                     local d = (b.Position - foot.Position).Magnitude
-                    if d <= cfg.reach and d < closestDist then
-                        closestDist = d
-                        closestFoot = foot
+                    if d <= cfg.reach then
+                        table.insert(feetInReach, foot)
+                        if d < closestDist then
+                            closestDist = d
+                            closestFoot = foot
+                        end
                     end
                 end
             end
 
             if closestFoot then
+                triggerToolsAndTouches(b, feetInReach)
                 applyOutwardImpulse(b, closestFoot, moveDir, 18, 1.2, 9)
             end
         end
@@ -398,6 +453,7 @@ local function doHead()
 
     for _, b in ipairs(balls) do
         if b and b.Parent and (b.Position - head.Position).Magnitude <= cfg.reach then
+            triggerToolsAndTouches(b, {head})
             applyOutwardImpulse(b, head, moveDir, 18, 1.8, 11)
         end
     end
