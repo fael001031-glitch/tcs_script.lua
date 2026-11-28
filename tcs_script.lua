@@ -69,7 +69,7 @@ local rgbHue = 0
 local rgbConnection = nil
 local magneticWelds = {}
 local partOriginalSizes = {}
-local lastBallTouchImpulse = setmetatable({}, { __mode = "k" })
+local lastBallImpulseTime = setmetatable({}, { __mode = "k" })
 local footPartNames = {
     RightFoot = true,
     LeftFoot = true,
@@ -110,14 +110,12 @@ local function restoreAllScaledParts()
 end
 
 local function updateBigfootSize()
-    -- BF não altera BasePart.Size das pernas/pés; restaura caso houvesse tamanho salvo anteriormente
     restorePartsByFilter(function(part)
         return footPartNames[part.Name] == true
     end)
 end
 
 local function updateHeadSize()
-    -- Head não altera BasePart.Size da cabeça; restaura caso houvesse tamanho salvo anteriormente
     restorePartsByFilter(function(part)
         return part.Name == "Head"
     end)
@@ -213,14 +211,6 @@ local function gp(c)
             table.insert(t, v) 
         end
     end
-    local equippedTool = c:FindFirstChildOfClass("Tool")
-    if equippedTool then
-        for _, desc in ipairs(equippedTool:GetDescendants()) do
-            if desc:IsA("BasePart") then
-                table.insert(t, desc)
-            end
-        end
-    end
     return t
 end
 
@@ -247,41 +237,30 @@ local function getHeadPart(c)
     return hrp
 end
 
--- Dispara firetouchinterest nas partes informadas sem forçar equipar/ativar tool em loop
-local function fireTouchOnParts(ball, partList)
-    if not firetouchinterest or not ball or not ball.Parent or not partList then return end
-    for _, pt in ipairs(partList) do
-        if pt and pt.Parent then
-            pcall(function()
-                firetouchinterest(ball, pt, 0)
-                firetouchinterest(ball, pt, 1)
-            end)
-        end
-    end
-end
-
--- Aplica impulso suave pra fora (nunca puxa a bola pro pé ou cabeça)
-local function applyOutwardImpulse(ball, originPart, moveDir, speedHoriz, boostY, maxY)
+-- Impulso suave sem firetouchinterest em loop (evita salto/teleporte visual da bola)
+local function applySmoothReachImpulse(ball, originPart, moveDir, speedHoriz, boostY, maxY)
     if not ball or not ball.Parent or ball.Anchored then return end
     if not originPart or not originPart.Parent then return end
     local now = tick()
-    local lastForBall = lastBallTouchImpulse[ball] or 0
-    if now - lastForBall < 0.12 then return end
-    lastBallTouchImpulse[ball] = now
+    local lastForBall = lastBallImpulseTime[ball] or 0
+    if now - lastForBall < 0.14 then return end
+    lastBallImpulseTime[ball] = now
 
     pcall(function()
         local awayVec = Vector3.new(ball.Position.X - originPart.Position.X, 0, ball.Position.Z - originPart.Position.Z)
         local awayDir = awayVec.Magnitude > 0.05 and awayVec.Unit or Vector3.new(moveDir.X, 0, moveDir.Z)
         local moveFlat = Vector3.new(moveDir.X, 0, moveDir.Z)
-        local pushDir = moveFlat.Magnitude > 0.05 and (awayDir * 0.4 + moveFlat.Unit * 0.6) or awayDir
+        local pushDir = moveFlat.Magnitude > 0.05 and (awayDir * 0.35 + moveFlat.Unit * 0.65) or awayDir
 
         if pushDir.Magnitude > 0.01 then
-            pushDir = Vector3.new(pushDir.X, 0.1, pushDir.Z).Unit
+            pushDir = Vector3.new(pushDir.X, 0.08, pushDir.Z).Unit
             local curVel = ball.AssemblyLinearVelocity
+            local targetX = pushDir.X * speedHoriz
+            local targetZ = pushDir.Z * speedHoriz
             ball.AssemblyLinearVelocity = Vector3.new(
-                pushDir.X * speedHoriz + curVel.X * 0.25,
+                curVel.X + (targetX - curVel.X) * 0.65,
                 math.clamp(curVel.Y + boostY, 0, maxY),
-                pushDir.Z * speedHoriz + curVel.Z * 0.25
+                curVel.Z + (targetZ - curVel.Z) * 0.65
             )
         end
     end)
@@ -335,33 +314,21 @@ local function doReach()
 
     for _, b in ipairs(balls) do
         if b and b.Parent then
-            local distFromRoot = (b.Position - hrp.Position).Magnitude
-            local inReach = distFromRoot <= cfg.reach
+            local inReach = (b.Position - hrp.Position).Magnitude <= cfg.reach
             local matchedPart = hrp
-            local inRangeParts = {}
 
-            if inReach then
-                table.insert(inRangeParts, hrp)
-            end
-
-            for _, pt in ipairs(parts) do
-                if pt and pt.Parent and (b.Position - pt.Position).Magnitude <= cfg.reach then
-                    if not inReach then
+            if not inReach then
+                for _, pt in ipairs(parts) do
+                    if pt and pt.Parent and (b.Position - pt.Position).Magnitude <= cfg.reach then
                         inReach = true
                         matchedPart = pt
+                        break
                     end
-                    table.insert(inRangeParts, pt)
                 end
             end
 
             if inReach then
-                if #inRangeParts > 0 then
-                    fireTouchOnParts(b, inRangeParts)
-                else
-                    fireTouchOnParts(b, parts)
-                end
-
-                applyOutwardImpulse(b, matchedPart, moveDir, 24, 1.8, 12)
+                applySmoothReachImpulse(b, matchedPart, moveDir, 22, 1.5, 10)
 
                 if cfg.kickOn and cfg.kick > 0 then
                     tryPowerKick(b)
@@ -388,24 +355,19 @@ local function doBigfoot()
         if b and b.Parent then
             local closestFoot = nil
             local closestDist = math.huge
-            local feetInReach = {}
 
             for _, foot in ipairs(feet) do
                 if foot and foot.Parent then
                     local d = (b.Position - foot.Position).Magnitude
-                    if d <= cfg.reach then
-                        table.insert(feetInReach, foot)
-                        if d < closestDist then
-                            closestDist = d
-                            closestFoot = foot
-                        end
+                    if d <= cfg.reach and d < closestDist then
+                        closestDist = d
+                        closestFoot = foot
                     end
                 end
             end
 
             if closestFoot then
-                fireTouchOnParts(b, feetInReach)
-                applyOutwardImpulse(b, closestFoot, moveDir, 18, 1.2, 9)
+                applySmoothReachImpulse(b, closestFoot, moveDir, 18, 1.2, 8)
             end
         end
     end
@@ -427,8 +389,7 @@ local function doHead()
 
     for _, b in ipairs(balls) do
         if b and b.Parent and (b.Position - head.Position).Magnitude <= cfg.reach then
-            fireTouchOnParts(b, {head})
-            applyOutwardImpulse(b, head, moveDir, 18, 1.8, 11)
+            applySmoothReachImpulse(b, head, moveDir, 18, 1.6, 10)
         end
     end
 end
