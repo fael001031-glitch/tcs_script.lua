@@ -1,15 +1,24 @@
 -- [[ ZUNO HUB - CUSTOM GUI ]] --
 -- PARTE 1: SERVIÇOS, CONFIGURAÇÕES E FUNÇÕES AUXILIARES
 
--- Serviços
 local Players = game:GetService("Players")
 local Player = Players.LocalPlayer
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
 local Camera = Workspace.CurrentCamera
 
--- Configurações e Estado
+local function getGuiParent()
+    local ok, res = pcall(function()
+        return CoreGui
+    end)
+    if ok and res then
+        return res
+    end
+    return Player:WaitForChild("PlayerGui")
+end
+
 local cfg = {
     reach = 10,
     sphere = true,
@@ -66,7 +75,6 @@ local autoFollowToggleObj = nil
 local keybindKey = Enum.KeyCode.RightBracket
 local keybindLabel = nil
 
--- Atualização de Personagem
 local function updateChar()
     char = Player.Character
     if char then 
@@ -84,7 +92,6 @@ Player.CharacterAdded:Connect(function()
 end)
 updateChar()
 
--- Funções Auxiliares de Jogo
 local function findClosestBall()
     if not hrp or not hrp.Parent then return nil end
     local closest = nil
@@ -167,10 +174,10 @@ local function tp()
         h.CFrame = cl.CFrame * CFrame.new(0, 3, 0)
     end
 end
+
 -- [[ ZUNO HUB - CUSTOM GUI ]] --
 -- PARTE 2: FUNÇÕES DE LÓGICA DAS FEATURES
 
--- Funções de Lógica das Features
 local updateFloatBtnVisual
 
 local function setAutoFollowState(state)
@@ -389,10 +396,10 @@ local function doSkillMode()
         closest.RotVelocity = Vector3.zero
     end
 end
+
 -- [[ ZUNO HUB - CUSTOM GUI ]] --
 -- PARTE 3: ALERTA TPS, SIMULAÇÃO E CRIAÇÃO DA GUI
 
--- Função para Alerta TPS
 local function createTPSAlert()
     if tpsAlertGui then
         tpsAlertGui:Destroy()
@@ -407,7 +414,7 @@ local function createTPSAlert()
     tpsAlertGui.BackgroundTransparency = 0.15
     tpsAlertGui.BorderSizePixel = 0
     tpsAlertGui.Visible = false
-    tpsAlertGui.Parent = Player:WaitForChild("PlayerGui")
+    tpsAlertGui.Parent = getGuiParent()
     
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, 10)
@@ -487,7 +494,6 @@ local function updateTPSAlert()
     end
 end
 
--- Simulação de captura
 local function simulateCatch(ball)
     if not cfg.autoCatch then return end
     if not ball or not ball.Parent then return end
@@ -519,12 +525,15 @@ end
 -- ============================================
 -- CRIAÇÃO DA GUI PERSONALIZADA (CUSTOM GUI)
 -- ============================================
+local oldGui = getGuiParent():FindFirstChild("Zuno_Hub_CustomGui")
+if oldGui then oldGui:Destroy() end
+
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "Zuno_Hub_CustomGui"
 ScreenGui.ResetOnSpawn = false
-pcall(function() ScreenGui.Parent = Player:WaitForChild("PlayerGui") end)
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function() ScreenGui.Parent = getGuiParent() end)
 
--- Janela Principal
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Size = UDim2.new(0, 500, 0, 400)
@@ -533,6 +542,7 @@ MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
 MainFrame.Draggable = true
+MainFrame.Visible = true
 MainFrame.Parent = ScreenGui
 
 local MainCorner = Instance.new("UICorner")
@@ -544,7 +554,6 @@ MainStroke.Color = Color3.fromRGB(255, 50, 50)
 MainStroke.Thickness = 2
 MainStroke.Parent = MainFrame
 
--- Barra do Topo
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, 40)
 TopBar.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
@@ -566,7 +575,6 @@ Title.Font = Enum.Font.SourceSansBold
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = TopBar
 
--- Botão de Minimizar
 local MinimizeBtn = Instance.new("TextButton")
 MinimizeBtn.Size = UDim2.new(0, 30, 0, 30)
 MinimizeBtn.Position = UDim2.new(1, -70, 0, 5)
@@ -585,7 +593,6 @@ MinimizeBtn.MouseButton1Click:Connect(function()
     MainFrame.Visible = false
 end)
 
--- Botão de Fechar
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Size = UDim2.new(0, 30, 0, 30)
 CloseBtn.Position = UDim2.new(1, -35, 0, 5)
@@ -604,7 +611,6 @@ CloseBtn.MouseButton1Click:Connect(function()
     MainFrame.Visible = false
 end)
 
--- Barra Lateral (Abas)
 local Sidebar = Instance.new("Frame")
 Sidebar.Size = UDim2.new(0, 130, 1, -40)
 Sidebar.Position = UDim2.new(0, 0, 0, 40)
@@ -672,7 +678,6 @@ local function createTab(name)
     return tabContent
 end
 
--- Criadores de Elementos da UI
 local function addToggle(parent, text, defaultState, callback)
     local state = defaultState
     local frame = Instance.new("Frame")
@@ -810,19 +815,16 @@ local function addButton(parent, text, callback)
 
     btn.MouseButton1Click:Connect(callback)
 end
+
 -- [[ ZUNO HUB - CUSTOM GUI ]] --
 -- PARTE 4: ABAS, BOTÕES FLUTUANTES E LOOP PRINCIPAL
 
--- ============================================
--- CONSTRUÇÃO DAS ABAS DA GUI
--- ============================================
 local mainTab = createTab("Principal")
 local controlTab = createTab("Controles")
 local trainingTab = createTab("Treino")
 local visualTab = createTab("Personagem")
 local spectateTab = createTab("Espectar")
 
--- ABA PRINCIPAL
 autoFollowToggleObj = addToggle(mainTab, "Auto Seguir Bola", cfg.autoFollow, function(val)
     cfg.autoFollow = val
     if cfg.autoFollow then targetBall = findClosestBall() else targetBall = nil end
@@ -867,7 +869,6 @@ addToggle(mainTab, "TP Bola Automático", cfg.tpBallEnabled, function(val)
     cfg.tpBallEnabled = val
 end)
 
--- ABA CONTROLES
 addToggle(controlTab, "Magnetic Ball", cfg.magneticEnabled, function(val)
     cfg.magneticEnabled = val
     if not val then
@@ -936,7 +937,6 @@ addButton(controlTab, "Reset Configurações", function()
     updateFOV()
 end)
 
--- ABA TREINO
 addToggle(trainingTab, "Modo Treino", cfg.trainingMode, function(val)
     cfg.trainingMode = val
 end)
@@ -977,7 +977,6 @@ addButton(trainingTab, "Destruir Bola de Treino", function()
     if tb then tb:Destroy() end
 end)
 
--- ABA VISUAL
 addToggle(visualTab, "Spin Mode", cfg.spin, function(val)
     cfg.spin = val
     if val then spinAngle = 0 end
@@ -1011,7 +1010,6 @@ addSlider(visualTab, "Valor do FOV", 30, 120, cfg.fovValue, "°", function(val)
     if cfg.fovEnabled then updateFOV() end
 end)
 
--- ABA ESPECTAR
 local specListFrame = Instance.new("Frame")
 specListFrame.Size = UDim2.new(1, -10, 0, 200)
 specListFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
@@ -1068,7 +1066,6 @@ end)
 
 refreshPlayerList()
 
--- KEYBINDS
 UserInputService.InputBegan:Connect(function(input, gpe)
     if gpe then return end
     if input.KeyCode == keybindKey then
@@ -1084,9 +1081,6 @@ UserInputService.InputBegan:Connect(function(input, gpe)
     end
 end)
 
--- ============================================
--- BOLHA FLUTUANTE ZUNO HUB
--- ============================================
 local toggleBubbleBtn = Instance.new("TextButton")
 toggleBubbleBtn.Name = "ZunoHubToggleBubble"
 toggleBubbleBtn.Size = UDim2.new(0, 50, 0, 50)
@@ -1154,13 +1148,13 @@ toggleBubbleBtn.MouseButton1Up:Connect(function()
     end
 end)
 
--- ============================================
--- BOTÃO FLUTUANTE RETANGULAR
--- ============================================
+local oldFloat = getGuiParent():FindFirstChild("ZunoHubFloatingGui")
+if oldFloat then oldFloat:Destroy() end
+
 local floatGui = Instance.new("ScreenGui")
 floatGui.Name = "ZunoHubFloatingGui"
 floatGui.ResetOnSpawn = false
-pcall(function() floatGui.Parent = Player:WaitForChild("PlayerGui") end)
+pcall(function() floatGui.Parent = getGuiParent() end)
 
 floatBtn = Instance.new("TextButton")
 floatBtn.Name = "AutoFollowFloatBtn"
@@ -1229,150 +1223,146 @@ floatBtn.MouseButton1Click:Connect(function()
     if autoFollowToggleObj then autoFollowToggleObj:Set(cfg.autoFollow) end
 end)
 
--- Inicializações
-us()
-rb()
-createTPSAlert()
+pcall(us)
+pcall(rb)
+pcall(createTPSAlert)
 
--- ============================================
--- MAIN RENDER LOOP
--- ============================================
 RunService.RenderStepped:Connect(function(delta)
     dt = delta or 0.016
 
-    if spectateEnabled and spectateTarget then
-        if not spectateTarget.Character or not spectateTarget.Character:FindFirstChild("Head") then 
-            stopSpectate()
-        else
-            local head = spectateTarget.Character:FindFirstChild("Head")
-            if head then 
-                Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(head.Position + Vector3.new(0, 3, 5), head.Position), 0.1) 
+    pcall(function()
+        if spectateEnabled and spectateTarget then
+            if not spectateTarget.Character or not spectateTarget.Character:FindFirstChild("Head") then 
+                stopSpectate()
+            else
+                local head = spectateTarget.Character:FindFirstChild("Head")
+                if head then 
+                    Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(head.Position + Vector3.new(0, 3, 5), head.Position), 0.1) 
+                end
             end
         end
-    end
-    
-    if cfg.autoFollow then doAutoFollow() end
-    if cfg.magneticEnabled then doMagneticBall() end
-    if cfg.controlBallEnabled then doControlBall() end
-    if cfg.tpBallEnabled then doTPBall() end
-    
-    updateTPSAlert()
-    
-    if cfg.autoCatch then
-        for _, ball in ipairs(balls) do
-            if ball and ball.Parent then
-                simulateCatch(ball)
+        
+        if cfg.autoFollow then doAutoFollow() end
+        if cfg.magneticEnabled then doMagneticBall() end
+        if cfg.controlBallEnabled then doControlBall() end
+        if cfg.tpBallEnabled then doTPBall() end
+        
+        updateTPSAlert()
+        
+        if cfg.autoCatch then
+            for _, ball in ipairs(balls) do
+                if ball and ball.Parent then
+                    simulateCatch(ball)
+                end
             end
         end
-    end
 
-    if cfg.touch then
-        local ch = Player.Character
-        if ch then
-            for _, pt in ipairs(gp(ch)) do
-                for _, b in ipairs(balls) do
-                    if b and b.Parent and (b.Position - pt.Position).Magnitude <= cfg.reach then
-                        pcall(function() firetouchinterest(b, pt, 0); firetouchinterest(b, pt, 1) end)
-                        if cfg.kickOn and cfg.kick > 0 then tryPowerKick(b) end
+        if cfg.touch and firetouchinterest then
+            local ch = Player.Character
+            if ch then
+                for _, pt in ipairs(gp(ch)) do
+                    for _, b in ipairs(balls) do
+                        if b and b.Parent and (b.Position - pt.Position).Magnitude <= cfg.reach then
+                            pcall(function() firetouchinterest(b, pt, 0); firetouchinterest(b, pt, 1) end)
+                            if cfg.kickOn and cfg.kick > 0 then tryPowerKick(b) end
+                        end
                     end
                 end
             end
         end
-    end
 
-    doSpin()
-    doSkillMode()
+        doSpin()
+        doSkillMode()
 
-    if sp and sp.Parent then
-        local h = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
-        if h then sp.Position = h.Position end
-    end
+        if sp and sp.Parent then
+            local h = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+            if h then sp.Position = h.Position end
+        end
 
-    -- ESP
-    if cfg.esp then
-        local h = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
-        for _, b in ipairs(balls) do
-            if cfg.espTrainingOnly and b.Name ~= "TrainingBall" then
-                if esps[b] then
-                    pcall(function() esps[b].bb:Destroy() end)
-                    pcall(function() esps[b].hl:Destroy() end)
-                    esps[b] = nil
+        if cfg.esp then
+            local h = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+            for _, b in ipairs(balls) do
+                if cfg.espTrainingOnly and b.Name ~= "TrainingBall" then
+                    if esps[b] then
+                        pcall(function() esps[b].bb:Destroy() end)
+                        pcall(function() esps[b].hl:Destroy() end)
+                        esps[b] = nil
+                    end
+                    continue
                 end
-                continue
+                
+                if b and b.Parent and not esps[b] then
+                    pcall(function()
+                        local bb = Instance.new("BillboardGui")
+                        bb.Name = "CE"
+                        bb.Adornee = b
+                        bb.Size = UDim2.new(0, 60, 0, 35)
+                        bb.StudsOffset = Vector3.new(0, 3, 0)
+                        bb.AlwaysOnTop = true
+                        bb.Parent = getGuiParent()
+                        
+                        local n = Instance.new("TextLabel")
+                        n.Size = UDim2.new(1, 0, 0.5, 0)
+                        n.BackgroundTransparency = 1
+                        n.Text = " " .. b.Name
+                        n.TextColor3 = b.Name == "TPS" and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(50, 255, 50)
+                        n.TextStrokeTransparency = 0.4
+                        n.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+                        n.TextScaled = true
+                        n.Font = Enum.Font.SourceSansBold
+                        n.Parent = bb
+                        
+                        local dd = Instance.new("TextLabel")
+                        dd.Name = "D"
+                        dd.Size = UDim2.new(1, 0, 0.5, 0)
+                        dd.Position = UDim2.new(0, 0, 0.5, 0)
+                        dd.BackgroundTransparency = 1
+                        dd.Text = "0m"
+                        dd.TextColor3 = Color3.fromRGB(255, 255, 100)
+                        dd.TextStrokeTransparency = 0.4
+                        dd.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+                        dd.TextScaled = true
+                        dd.Font = Enum.Font.SourceSans
+                        dd.Parent = bb
+                        
+                        local hl = Instance.new("Highlight")
+                        hl.Adornee = b
+                        hl.FillColor = b.Name == "TPS" and Color3.fromRGB(255, 30, 30) or Color3.fromRGB(50, 255, 50)
+                        hl.FillTransparency = 0.5
+                        hl.OutlineColor = Color3.fromRGB(255, 200, 100)
+                        hl.Parent = Camera
+                        
+                        esps[b] = {bb = bb, d = dd, hl = hl}
+                    end)
+                end
+                if h and esps[b] and esps[b].d then
+                    pcall(function()
+                        esps[b].d.Text = math.floor((b.Position - h.Position).Magnitude) .. "m"
+                    end)
+                end
             end
-            
-            if b and b.Parent and not esps[b] then
-                pcall(function()
-                    local bb = Instance.new("BillboardGui")
-                    bb.Name = "CE"
-                    bb.Adornee = b
-                    bb.Size = UDim2.new(0, 60, 0, 35)
-                    bb.StudsOffset = Vector3.new(0, 3, 0)
-                    bb.AlwaysOnTop = true
-                    bb.Parent = Player:WaitForChild("PlayerGui")
-                    
-                    local n = Instance.new("TextLabel")
-                    n.Size = UDim2.new(1, 0, 0.5, 0)
-                    n.BackgroundTransparency = 1
-                    n.Text = " " .. b.Name
-                    n.TextColor3 = b.Name == "TPS" and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(50, 255, 50)
-                    n.TextStrokeTransparency = 0.4
-                    n.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-                    n.TextScaled = true
-                    n.Font = Enum.Font.SourceSansBold
-                    n.Parent = bb
-                    
-                    local dd = Instance.new("TextLabel")
-                    dd.Name = "D"
-                    dd.Size = UDim2.new(1, 0, 0.5, 0)
-                    dd.Position = UDim2.new(0, 0, 0.5, 0)
-                    dd.BackgroundTransparency = 1
-                    dd.Text = "0m"
-                    dd.TextColor3 = Color3.fromRGB(255, 255, 100)
-                    dd.TextStrokeTransparency = 0.4
-                    dd.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-                    dd.TextScaled = true
-                    dd.Font = Enum.Font.SourceSans
-                    dd.Parent = bb
-                    
-                    local hl = Instance.new("Highlight")
-                    hl.Adornee = b
-                    hl.FillColor = b.Name == "TPS" and Color3.fromRGB(255, 30, 30) or Color3.fromRGB(50, 255, 50)
-                    hl.FillTransparency = 0.5
-                    hl.OutlineColor = Color3.fromRGB(255, 200, 100)
-                    hl.Parent = Camera
-                    
-                    esps[b] = {bb = bb, d = dd, hl = hl}
-                end)
+        else
+            for b, o in pairs(esps) do
+                pcall(function() o.bb:Destroy() end)
+                pcall(function() o.hl:Destroy() end)
             end
-            if h and esps[b] and esps[b].d then
-                pcall(function()
-                    esps[b].d.Text = math.floor((b.Position - h.Position).Magnitude) .. "m"
-                end)
-            end
+            esps = {}
         end
-    else
-        for b, o in pairs(esps) do
-            pcall(function() o.bb:Destroy() end)
-            pcall(function() o.hl:Destroy() end)
-        end
-        esps = {}
-    end
 
-    for b, o in pairs(esps) do
-        if not b or not b.Parent then
-            pcall(function() o.bb:Destroy() end)
-            pcall(function() o.hl:Destroy() end)
-            esps[b] = nil
+        for b, o in pairs(esps) do
+            if not b or not b.Parent then
+                pcall(function() o.bb:Destroy() end)
+                pcall(function() o.hl:Destroy() end)
+                esps[b] = nil
+            end
         end
-    end
+    end)
 end)
 
--- TASK DE LIMPEZA
 task.spawn(function()
     while true do
         task.wait(0.5)
-        rb()
+        pcall(rb)
         if not cfg.magneticEnabled then
             for _, ball in ipairs(balls) do
                 pcall(function()
@@ -1391,4 +1381,6 @@ task.spawn(function()
 end)
 ```[cite: 7]
 
-Agora tá inteiro e sem nenhum trecho faltando — quer testar e ver como fica no jogo?
+### Como verificar se o menu abriu
+1. Execute o script no executor dentro do jogo.
+2. **Verificação:** A janela `ZUNO HUB - V2.1` deve aparecer centralizada na tela (junto com a bolha `ZUNO HUB` e o botão `SEGUIR: OFF`). Se não aparecer, abra o **Console** do Roblox (`F9` ou digite `/console` no chat) e veja se há alguma mensagem vermelha de erro ao carregar o script.
