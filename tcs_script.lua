@@ -70,7 +70,6 @@ local rgbConnection = nil
 local magneticWelds = {}
 local partOriginalSizes = {}
 local lastBallTouchImpulse = setmetatable({}, { __mode = "k" })
-local lastToolTriggerTime = 0
 local footPartNames = {
     RightFoot = true,
     LeftFoot = true,
@@ -214,6 +213,14 @@ local function gp(c)
             table.insert(t, v) 
         end
     end
+    local equippedTool = c:FindFirstChildOfClass("Tool")
+    if equippedTool then
+        for _, desc in ipairs(equippedTool:GetDescendants()) do
+            if desc:IsA("BasePart") then
+                table.insert(t, desc)
+            end
+        end
+    end
     return t
 end
 
@@ -240,54 +247,15 @@ local function getHeadPart(c)
     return hrp
 end
 
--- Aciona Tools equipadas (ou na Backpack) e firetouchinterest sem puxar a bola pro personagem
-local function triggerToolsAndTouches(ball, sourceParts)
-    if not ball or not ball.Parent then return end
-    local now = tick()
-    if now - lastToolTriggerTime < 0.12 then return end
-    lastToolTriggerTime = now
-
-    if char and char.Parent then
-        local activeTool = char:FindFirstChildOfClass("Tool")
-        if not activeTool then
-            local backpack = Player:FindFirstChildOfClass("Backpack")
-            if backpack then
-                activeTool = backpack:FindFirstChildOfClass("Tool")
-                if activeTool and humanoid and humanoid.Parent then
-                    pcall(function()
-                        humanoid:EquipTool(activeTool)
-                    end)
-                end
-            end
-        end
-
-        if activeTool and activeTool.Parent then
+-- Dispara firetouchinterest nas partes informadas sem forçar equipar/ativar tool em loop
+local function fireTouchOnParts(ball, partList)
+    if not firetouchinterest or not ball or not ball.Parent or not partList then return end
+    for _, pt in ipairs(partList) do
+        if pt and pt.Parent then
             pcall(function()
-                if activeTool.Activate then
-                    activeTool:Activate()
-                end
+                firetouchinterest(ball, pt, 0)
+                firetouchinterest(ball, pt, 1)
             end)
-            if firetouchinterest then
-                for _, desc in ipairs(activeTool:GetDescendants()) do
-                    if desc:IsA("BasePart") then
-                        pcall(function()
-                            firetouchinterest(ball, desc, 0)
-                            firetouchinterest(ball, desc, 1)
-                        end)
-                    end
-                end
-            end
-        end
-    end
-
-    if firetouchinterest and sourceParts then
-        for _, pt in ipairs(sourceParts) do
-            if pt and pt.Parent then
-                pcall(function()
-                    firetouchinterest(ball, pt, 0)
-                    firetouchinterest(ball, pt, 1)
-                end)
-            end
         end
     end
 end
@@ -367,7 +335,8 @@ local function doReach()
 
     for _, b in ipairs(balls) do
         if b and b.Parent then
-            local inReach = (b.Position - hrp.Position).Magnitude <= cfg.reach
+            local distFromRoot = (b.Position - hrp.Position).Magnitude
+            local inReach = distFromRoot <= cfg.reach
             local matchedPart = hrp
             local inRangeParts = {}
 
@@ -376,7 +345,7 @@ local function doReach()
             end
 
             for _, pt in ipairs(parts) do
-                if (b.Position - pt.Position).Magnitude <= cfg.reach then
+                if pt and pt.Parent and (b.Position - pt.Position).Magnitude <= cfg.reach then
                     if not inReach then
                         inReach = true
                         matchedPart = pt
@@ -386,8 +355,13 @@ local function doReach()
             end
 
             if inReach then
-                triggerToolsAndTouches(b, inRangeParts)
-                applyOutwardImpulse(b, matchedPart, moveDir, 22, 1.5, 11)
+                if #inRangeParts > 0 then
+                    fireTouchOnParts(b, inRangeParts)
+                else
+                    fireTouchOnParts(b, parts)
+                end
+
+                applyOutwardImpulse(b, matchedPart, moveDir, 24, 1.8, 12)
 
                 if cfg.kickOn and cfg.kick > 0 then
                     tryPowerKick(b)
@@ -430,7 +404,7 @@ local function doBigfoot()
             end
 
             if closestFoot then
-                triggerToolsAndTouches(b, feetInReach)
+                fireTouchOnParts(b, feetInReach)
                 applyOutwardImpulse(b, closestFoot, moveDir, 18, 1.2, 9)
             end
         end
@@ -453,7 +427,7 @@ local function doHead()
 
     for _, b in ipairs(balls) do
         if b and b.Parent and (b.Position - head.Position).Magnitude <= cfg.reach then
-            triggerToolsAndTouches(b, {head})
+            fireTouchOnParts(b, {head})
             applyOutwardImpulse(b, head, moveDir, 18, 1.8, 11)
         end
     end
