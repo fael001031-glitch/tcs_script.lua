@@ -239,7 +239,8 @@ local function getHeadPart(c)
     return hrp
 end
 
-local function applySafePartImpulse(ball, originPart, moveDir, speedHoriz, boostY, maxY)
+-- Aplica impulso suave pra fora (nunca puxa a bola pro pé ou cabeça)
+local function applyOutwardImpulse(ball, originPart, moveDir, speedHoriz, boostY, maxY)
     if not ball or not ball.Parent or ball.Anchored then return end
     if not originPart or not originPart.Parent then return end
     local now = tick()
@@ -248,16 +249,18 @@ local function applySafePartImpulse(ball, originPart, moveDir, speedHoriz, boost
     lastBallTouchImpulse[ball] = now
 
     pcall(function()
-        local deltaPos = ball.Position - originPart.Position
-        local dir = deltaPos.Magnitude > 0.01 and deltaPos.Unit or moveDir
-        local kickDir = (dir * 0.45 + moveDir * 0.55)
-        if kickDir.Magnitude > 0.01 then
-            kickDir = Vector3.new(kickDir.X, 0.12, kickDir.Z).Unit
+        local awayVec = Vector3.new(ball.Position.X - originPart.Position.X, 0, ball.Position.Z - originPart.Position.Z)
+        local awayDir = awayVec.Magnitude > 0.05 and awayVec.Unit or Vector3.new(moveDir.X, 0, moveDir.Z)
+        local moveFlat = Vector3.new(moveDir.X, 0, moveDir.Z)
+        local pushDir = moveFlat.Magnitude > 0.05 and (awayDir * 0.4 + moveFlat.Unit * 0.6) or awayDir
+
+        if pushDir.Magnitude > 0.01 then
+            pushDir = Vector3.new(pushDir.X, 0.1, pushDir.Z).Unit
             local curVel = ball.AssemblyLinearVelocity
             ball.AssemblyLinearVelocity = Vector3.new(
-                kickDir.X * speedHoriz + curVel.X * 0.2,
-                math.clamp(curVel.Y + boostY, boostY, maxY),
-                kickDir.Z * speedHoriz + curVel.Z * 0.2
+                pushDir.X * speedHoriz + curVel.X * 0.25,
+                math.clamp(curVel.Y + boostY, 0, maxY),
+                pushDir.Z * speedHoriz + curVel.Z * 0.25
             )
         end
     end)
@@ -334,7 +337,7 @@ local function doReach()
                     end
                 end
 
-                applySafePartImpulse(b, matchedPart, moveDir, 22, 1.8, 12)
+                applyOutwardImpulse(b, matchedPart, moveDir, 22, 1.5, 11)
 
                 if cfg.kickOn and cfg.kick > 0 then
                     tryPowerKick(b)
@@ -373,18 +376,7 @@ local function doBigfoot()
             end
 
             if closestFoot then
-                if firetouchinterest then
-                    for _, foot in ipairs(feet) do
-                        if foot and foot.Parent and (b.Position - foot.Position).Magnitude <= cfg.reach then
-                            pcall(function()
-                                firetouchinterest(b, foot, 0)
-                                firetouchinterest(b, foot, 1)
-                            end)
-                        end
-                    end
-                end
-
-                applySafePartImpulse(b, closestFoot, moveDir, 20, 1.5, 11)
+                applyOutwardImpulse(b, closestFoot, moveDir, 18, 1.2, 9)
             end
         end
     end
@@ -406,14 +398,7 @@ local function doHead()
 
     for _, b in ipairs(balls) do
         if b and b.Parent and (b.Position - head.Position).Magnitude <= cfg.reach then
-            if firetouchinterest then
-                pcall(function()
-                    firetouchinterest(b, head, 0)
-                    firetouchinterest(b, head, 1)
-                end)
-            end
-
-            applySafePartImpulse(b, head, moveDir, 20, 2.2, 13)
+            applyOutwardImpulse(b, head, moveDir, 18, 1.8, 11)
         end
     end
 end
