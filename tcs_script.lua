@@ -1379,8 +1379,3 @@ task.spawn(function()
         end
     end
 end)
-```[cite: 7]
-
-### Como verificar se o menu abriu
-1. Execute o script no executor dentro do jogo.
-2. **Verificação:** A janela `ZUNO HUB - V2.1` deve aparecer centralizada na tela (junto com a bolha `ZUNO HUB` e o botão `SEGUIR: OFF`). Se não aparecer, abra o **Console** do Roblox (`F9` ou digite `/console` no chat) e veja se há alguma mensagem vermelha de erro ao carregar o script.
