@@ -23,7 +23,7 @@ local cfg = {
     reach = 10,
     sphere = true,
     esp = true,
-    touch = true,
+    touch = false, -- Desligado por padrão para não forçar firetouchinterest no drible
     cd = 1.5,
     kick = 5,
     kickOn = false,
@@ -831,6 +831,10 @@ autoFollowToggleObj = addToggle(mainTab, "Auto Seguir Bola", cfg.autoFollow, fun
     if updateFloatBtnVisual then updateFloatBtnVisual() end
 end)
 
+addToggle(mainTab, "Reach Touch (Auto Toque)", cfg.touch, function(val)
+    cfg.touch = val
+end)
+
 addToggle(mainTab, "Mostrar Botão Flutuante", true, function(val)
     if floatBtn then floatBtn.Visible = val end
 end)
@@ -918,6 +922,7 @@ addButton(controlTab, "Reset Configurações", function()
     cfg.reach = 10
     cfg.sphere = true
     cfg.esp = true
+    cfg.touch = false
     cfg.autoFollow = false
     cfg.magneticEnabled = false
     cfg.controlBallEnabled = false
