@@ -21,8 +21,8 @@ end
 
 local cfg = {
     reach = 10,
-    sphere = true,
-    esp = true,
+    sphere = false, -- Desligado por padrão para não criar esfera extra no campo
+    esp = false, -- Desligado por padrão para não criar Billboard/Highlight nas bolas
     touch = false, -- Desligado por padrão para não forçar firetouchinterest no drible
     cd = 1.5,
     kick = 5,
@@ -165,6 +165,7 @@ local function us()
     sp.Size = Vector3.new(cfg.reach * 2, cfg.reach * 2, cfg.reach * 2)
 end
 
+-- Só executa quando o botão "Teleportar para Bola" é clicado
 local function tp()
     if not Player.Character then return end
     local h = Player.Character:FindFirstChild("HumanoidRootPart")
@@ -522,9 +523,6 @@ local function simulateCatch(ball)
     end
 end
 
--- ============================================
--- CRIAÇÃO DA GUI PERSONALIZADA (CUSTOM GUI)
--- ============================================
 local oldGui = getGuiParent():FindFirstChild("Zuno_Hub_CustomGui")
 if oldGui then oldGui:Destroy() end
 
@@ -920,8 +918,8 @@ end)
 
 addButton(controlTab, "Reset Configurações", function()
     cfg.reach = 10
-    cfg.sphere = true
-    cfg.esp = true
+    cfg.sphere = false
+    cfg.esp = false
     cfg.touch = false
     cfg.autoFollow = false
     cfg.magneticEnabled = false
@@ -940,6 +938,7 @@ addButton(controlTab, "Reset Configurações", function()
     tpsAlertActive = false
     stopRGBPlayer()
     updateFOV()
+    us()
 end)
 
 addToggle(trainingTab, "Modo Treino", cfg.trainingMode, function(val)
@@ -1229,7 +1228,6 @@ floatBtn.MouseButton1Click:Connect(function()
 end)
 
 pcall(us)
-pcall(rb)
 pcall(createTPSAlert)
 
 RunService.RenderStepped:Connect(function(delta)
@@ -1367,7 +1365,9 @@ end)
 task.spawn(function()
     while true do
         task.wait(0.5)
-        pcall(rb)
+        if cfg.magneticEnabled or cfg.esp or cfg.autoCatch or cfg.touch then
+            pcall(rb)
+        end
         if not cfg.magneticEnabled then
             for _, ball in ipairs(balls) do
                 pcall(function()
