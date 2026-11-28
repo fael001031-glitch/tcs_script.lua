@@ -69,6 +69,7 @@ local rgbHue = 0
 local rgbConnection = nil
 local magneticWelds = {}
 local partOriginalSizes = {}
+local lastBallTouchImpulse = setmetatable({}, { __mode = "k" })
 local footPartNames = {
     RightFoot = true,
     LeftFoot = true,
@@ -116,23 +117,10 @@ local function updateBigfootSize()
 end
 
 local function updateHeadSize()
-    if not char or not char.Parent then return end
-    if not cfg.headEnabled then
-        restorePartsByFilter(function(part)
-            return part.Name == "Head"
-        end)
-        return
-    end
-    local head = char:FindFirstChild("Head")
-    if head and head:IsA("BasePart") then
-        if not partOriginalSizes[head] then
-            partOriginalSizes[head] = head.Size
-        end
-        local headScale = math.clamp(cfg.reach * 0.35, 2, 12)
-        pcall(function()
-            head.Size = Vector3.new(headScale, headScale, headScale)
-        end)
-    end
+    -- Head não altera BasePart.Size da cabeça; restaura caso houvesse tamanho salvo anteriormente
+    restorePartsByFilter(function(part)
+        return part.Name == "Head"
+    end)
 end
 
 local function updateChar()
@@ -141,12 +129,8 @@ local function updateChar()
     if char then 
         humanoid = char:FindFirstChildOfClass("Humanoid")
         hrp = char:FindFirstChild("HumanoidRootPart")
-        if cfg.bigfootEnabled then
-            updateBigfootSize()
-        end
-        if cfg.headEnabled then
-            updateHeadSize()
-        end
+        updateBigfootSize()
+        updateHeadSize()
     end
 end
 
@@ -255,6 +239,30 @@ local function getHeadPart(c)
     return hrp
 end
 
+local function applySafePartImpulse(ball, originPart, moveDir, speedHoriz, boostY, maxY)
+    if not ball or not ball.Parent or ball.Anchored then return end
+    if not originPart or not originPart.Parent then return end
+    local now = tick()
+    local lastForBall = lastBallTouchImpulse[ball] or 0
+    if now - lastForBall < 0.12 then return end
+    lastBallTouchImpulse[ball] = now
+
+    pcall(function()
+        local deltaPos = ball.Position - originPart.Position
+        local dir = deltaPos.Magnitude > 0.01 and deltaPos.Unit or moveDir
+        local kickDir = (dir * 0.45 + moveDir * 0.55)
+        if kickDir.Magnitude > 0.01 then
+            kickDir = Vector3.new(kickDir.X, 0.12, kickDir.Z).Unit
+            local curVel = ball.AssemblyLinearVelocity
+            ball.AssemblyLinearVelocity = Vector3.new(
+                kickDir.X * speedHoriz + curVel.X * 0.2,
+                math.clamp(curVel.Y + boostY, boostY, maxY),
+                kickDir.Z * speedHoriz + curVel.Z * 0.2
+            )
+        end
+    end)
+end
+
 local function us()
     if not cfg.sphere then 
         if sp and sp.Parent then sp:Destroy() end
@@ -285,7 +293,6 @@ local function tp()
     end
 end
 
-local lastReachStep = 0
 local function doReach()
     if not cfg.touch then return end
     if not char or not char.Parent or not hrp or not hrp.Parent then updateChar() end
@@ -304,13 +311,14 @@ local function doReach()
 
     for _, b in ipairs(balls) do
         if b and b.Parent then
-            local distFromRoot = (b.Position - hrp.Position).Magnitude
-            local inReach = distFromRoot <= cfg.reach
+            local inReach = (b.Position - hrp.Position).Magnitude <= cfg.reach
+            local matchedPart = hrp
 
             if not inReach then
                 for _, pt in ipairs(parts) do
                     if (b.Position - pt.Position).Magnitude <= cfg.reach then
                         inReach = true
+                        matchedPart = pt
                         break
                     end
                 end
@@ -326,23 +334,7 @@ local function doReach()
                     end
                 end
 
-                if not b.Anchored and (tick() - lastReachStep >= 0.05) then
-                    lastReachStep = tick()
-                    pcall(function()
-                        local toBall = (b.Position - hrp.Position)
-                        local dir = toBall.Magnitude > 0.01 and toBall.Unit or moveDir
-                        local kickDir = (dir * 0.45 + moveDir * 0.55)
-                        if kickDir.Magnitude > 0.01 then
-                            kickDir = Vector3.new(kickDir.X, 0.12, kickDir.Z).Unit
-                            local curVel = b.AssemblyLinearVelocity
-                            b.AssemblyLinearVelocity = Vector3.new(
-                                kickDir.X * 26 + curVel.X * 0.25,
-                                math.clamp(curVel.Y + 2, 2, 14),
-                                kickDir.Z * 26 + curVel.Z * 0.25
-                            )
-                        end
-                    end)
-                end
+                applySafePartImpulse(b, matchedPart, moveDir, 22, 1.8, 12)
 
                 if cfg.kickOn and cfg.kick > 0 then
                     tryPowerKick(b)
@@ -352,7 +344,6 @@ local function doReach()
     end
 end
 
-local lastBigfootStep = 0
 local function doBigfoot()
     if not cfg.bigfootEnabled then return end
     if not char or not char.Parent or not hrp or not hrp.Parent then updateChar() end
@@ -368,54 +359,48 @@ local function doBigfoot()
 
     for _, b in ipairs(balls) do
         if b and b.Parent then
-            local footInReach = false
+            local closestFoot = nil
+            local closestDist = math.huge
+
             for _, foot in ipairs(feet) do
-                if foot and foot.Parent and (b.Position - foot.Position).Magnitude <= cfg.reach then
-                    footInReach = true
-                    if firetouchinterest then
-                        pcall(function()
-                            firetouchinterest(b, foot, 0)
-                            firetouchinterest(b, foot, 1)
-                        end)
+                if foot and foot.Parent then
+                    local d = (b.Position - foot.Position).Magnitude
+                    if d <= cfg.reach and d < closestDist then
+                        closestDist = d
+                        closestFoot = foot
                     end
                 end
             end
 
-            if footInReach and not b.Anchored and (tick() - lastBigfootStep >= 0.12) then
-                lastBigfootStep = tick()
-                pcall(function()
-                    local toBall = (b.Position - hrp.Position)
-                    local dir = toBall.Magnitude > 0.01 and toBall.Unit or moveDir
-                    local kickDir = (dir * 0.45 + moveDir * 0.55)
-                    if kickDir.Magnitude > 0.01 then
-                        kickDir = Vector3.new(kickDir.X, 0.12, kickDir.Z).Unit
-                        local curVel = b.AssemblyLinearVelocity
-                        b.AssemblyLinearVelocity = Vector3.new(
-                            kickDir.X * 20 + curVel.X * 0.2,
-                            math.clamp(curVel.Y + 1.5, 1.5, 11),
-                            kickDir.Z * 20 + curVel.Z * 0.2
-                        )
+            if closestFoot then
+                if firetouchinterest then
+                    for _, foot in ipairs(feet) do
+                        if foot and foot.Parent and (b.Position - foot.Position).Magnitude <= cfg.reach then
+                            pcall(function()
+                                firetouchinterest(b, foot, 0)
+                                firetouchinterest(b, foot, 1)
+                            end)
+                        end
                     end
-                end)
+                end
+
+                applySafePartImpulse(b, closestFoot, moveDir, 20, 1.5, 11)
             end
         end
     end
 end
 
-local lastHeadStep = 0
 local function doHead()
     if not cfg.headEnabled then return end
     if not char or not char.Parent or not hrp or not hrp.Parent then updateChar() end
     if not char or not hrp then return end
-
-    updateHeadSize()
 
     if #balls == 0 then
         rb()
     end
 
     local head = getHeadPart(char)
-    if not head then return end
+    if not head or not head.Parent then return end
     local hum = char:FindFirstChildOfClass("Humanoid")
     local moveDir = (hum and hum.MoveDirection.Magnitude > 0.05) and hum.MoveDirection.Unit or hrp.CFrame.LookVector
 
@@ -428,23 +413,7 @@ local function doHead()
                 end)
             end
 
-            if not b.Anchored and (tick() - lastHeadStep >= 0.06) then
-                lastHeadStep = tick()
-                pcall(function()
-                    local toBall = (b.Position - head.Position)
-                    local dir = toBall.Magnitude > 0.01 and toBall.Unit or moveDir
-                    local headerDir = (dir * 0.5 + moveDir * 0.5)
-                    if headerDir.Magnitude > 0.01 then
-                        headerDir = Vector3.new(headerDir.X, 0.25, headerDir.Z).Unit
-                        local curVel = b.AssemblyLinearVelocity
-                        b.AssemblyLinearVelocity = Vector3.new(
-                            headerDir.X * 24 + curVel.X * 0.25,
-                            math.clamp(curVel.Y + 4, 4, 18),
-                            headerDir.Z * 24 + curVel.Z * 0.25
-                        )
-                    end
-                end)
-            end
+            applySafePartImpulse(b, head, moveDir, 20, 2.2, 13)
         end
     end
 end
