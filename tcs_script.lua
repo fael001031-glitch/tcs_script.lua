@@ -240,42 +240,24 @@ local function doMagneticBall()
     for _, ball in ipairs(balls) do
         if ball and ball.Parent then
             local dist = (ball.Position - hrp.Position).Magnitude
-            if dist <= cfg.reach + 15 then
-                if magneticWelds[ball] then
-                    local offset = magneticWelds[ball]
-                    local targetPos = hrp.CFrame * CFrame.new(offset) * CFrame.new(0, 0, -3)
-                    ball.CFrame = targetPos
-                    ball.Velocity = Vector3.zero
-                    ball.RotVelocity = Vector3.zero
-                else
-                    local direction = (hrp.Position - ball.Position).Unit
-                    local strength = math.min(cfg.magneticStrength / math.max(dist, 3) * 2, 30)
-                    pcall(function()
-                        local bv = ball:FindFirstChild("CLB_Mag")
-                        if not bv then
-                            bv = Instance.new("BodyVelocity")
-                            bv.Name = "CLB_Mag"
-                            bv.MaxForce = Vector3.new(50000, 50000, 50000)
-                            bv.Parent = ball
-                        end
-                        bv.Velocity = direction * strength
-                    end)
-                    
-                    if dist < 5 then
-                        pcall(function()
-                            local bv = ball:FindFirstChild("CLB_Mag")
-                            if bv then bv:Destroy() end
-                        end)
-                        local offset = (ball.Position - hrp.Position)
-                        magneticWelds[ball] = offset
-                        ball.CanCollide = false
+            if dist <= cfg.reach + 15 and dist > 2 then
+                local direction = (hrp.Position - ball.Position).Unit
+                local strength = math.min(cfg.magneticStrength / math.max(dist, 3) * 2, 25)
+                pcall(function()
+                    local bv = ball:FindFirstChild("CLB_Mag")
+                    if not bv then
+                        bv = Instance.new("BodyVelocity")
+                        bv.Name = "CLB_Mag"
+                        bv.MaxForce = Vector3.new(25000, 25000, 25000)
+                        bv.Parent = ball
                     end
-                end
+                    bv.Velocity = direction * strength
+                end)
             else
-                if magneticWelds[ball] then
-                    magneticWelds[ball] = nil
-                    ball.CanCollide = true
-                end
+                pcall(function()
+                    local bv = ball:FindFirstChild("CLB_Mag")
+                    if bv then bv:Destroy() end
+                end)
             end
         end
     end
@@ -1407,3 +1389,6 @@ task.spawn(function()
         end
     end
 end)
+```[cite: 7]
+
+Agora tá inteiro e sem nenhum trecho faltando — quer testar e ver como fica no jogo?
