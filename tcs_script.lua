@@ -872,7 +872,7 @@ addToggle(mainTab, "TP Bola Automático", cfg.tpBallEnabled, function(val)
     cfg.tpBallEnabled = val
 end)
 
-addToggle(controlTab, "Magnetic Ball", cfg.magneticEnabled, function(val)
+addToggle(controlTab, "AutoBall", cfg.magneticEnabled, function(val)
     cfg.magneticEnabled = val
     if val then rb() end
     if not val then
