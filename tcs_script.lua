@@ -109,24 +109,10 @@ local function restoreAllScaledParts()
 end
 
 local function updateBigfootSize()
-    if not char or not char.Parent then return end
-    if not cfg.bigfootEnabled then
-        restorePartsByFilter(function(part)
-            return footPartNames[part.Name] == true
-        end)
-        return
-    end
-    local legScale = math.clamp(cfg.reach * 0.35, 2, 12)
-    for _, v in ipairs(char:GetChildren()) do
-        if v:IsA("BasePart") and footPartNames[v.Name] then
-            if not partOriginalSizes[v] then
-                partOriginalSizes[v] = v.Size
-            end
-            pcall(function()
-                v.Size = Vector3.new(legScale, math.max(partOriginalSizes[v].Y, 1.5), legScale)
-            end)
-        end
-    end
+    -- BF não altera BasePart.Size das pernas/pés; restaura caso houvesse tamanho salvo anteriormente
+    restorePartsByFilter(function(part)
+        return footPartNames[part.Name] == true
+    end)
 end
 
 local function updateHeadSize()
@@ -372,8 +358,6 @@ local function doBigfoot()
     if not char or not char.Parent or not hrp or not hrp.Parent then updateChar() end
     if not char or not hrp then return end
 
-    updateBigfootSize()
-
     if #balls == 0 then
         rb()
     end
@@ -397,19 +381,19 @@ local function doBigfoot()
                 end
             end
 
-            if footInReach and not b.Anchored and (tick() - lastBigfootStep >= 0.06) then
+            if footInReach and not b.Anchored and (tick() - lastBigfootStep >= 0.12) then
                 lastBigfootStep = tick()
                 pcall(function()
                     local toBall = (b.Position - hrp.Position)
                     local dir = toBall.Magnitude > 0.01 and toBall.Unit or moveDir
-                    local kickDir = (dir * 0.5 + moveDir * 0.5)
+                    local kickDir = (dir * 0.45 + moveDir * 0.55)
                     if kickDir.Magnitude > 0.01 then
-                        kickDir = Vector3.new(kickDir.X, 0.14, kickDir.Z).Unit
+                        kickDir = Vector3.new(kickDir.X, 0.12, kickDir.Z).Unit
                         local curVel = b.AssemblyLinearVelocity
                         b.AssemblyLinearVelocity = Vector3.new(
-                            kickDir.X * 28 + curVel.X * 0.25,
-                            math.clamp(curVel.Y + 2, 2, 14),
-                            kickDir.Z * 28 + curVel.Z * 0.25
+                            kickDir.X * 20 + curVel.X * 0.2,
+                            math.clamp(curVel.Y + 1.5, 1.5, 11),
+                            kickDir.Z * 20 + curVel.Z * 0.2
                         )
                     end
                 end)
