@@ -21,9 +21,9 @@ end
 
 local cfg = {
     reach = 10,
-    sphere = false, -- Desligado por padrão para não criar esfera extra no campo
-    esp = false, -- Desligado por padrão para não criar Billboard/Highlight nas bolas
-    touch = false, -- Desligado por padrão para não forçar firetouchinterest no drible
+    sphere = false,
+    esp = false,
+    touch = false,
     cd = 1.5,
     kick = 5,
     kickOn = false,
@@ -97,7 +97,7 @@ local function findClosestBall()
     local closest = nil
     local closeDist = math.huge
     for _, v in ipairs(Workspace:GetDescendants()) do
-        if v:IsA("BasePart") and (v.Name == "TPS" or (cfg.trainingMode and v.Name == "TrainingBall")) then
+        if v:IsA("BasePart") and (v.Name == "TPS" or bn[v.Name] or (cfg.trainingMode and v.Name == "TrainingBall")) then
             local d = (v.Position - hrp.Position).Magnitude
             if d < closeDist then 
                 closeDist = d
@@ -129,7 +129,7 @@ local function rb()
     lr = tick()
     balls = {}
     for _, v in ipairs(Workspace:GetDescendants()) do
-        if v:IsA("BasePart") and bn[v.Name] then 
+        if v:IsA("BasePart") and (bn[v.Name] or (cfg.trainingMode and v.Name == "TrainingBall")) then 
             table.insert(balls, v) 
         end
     end
@@ -138,7 +138,7 @@ end
 local function gp(c)
     local t = {}
     for _, v in ipairs(c:GetChildren()) do
-        if v:IsA("BasePart") and v.Name ~= "HumanoidRootPart" then 
+        if v:IsA("BasePart") then 
             table.insert(t, v) 
         end
     end
@@ -165,7 +165,6 @@ local function us()
     sp.Size = Vector3.new(cfg.reach * 2, cfg.reach * 2, cfg.reach * 2)
 end
 
--- Só executa quando o botão "Teleportar para Bola" é clicado
 local function tp()
     if not Player.Character then return end
     local h = Player.Character:FindFirstChild("HumanoidRootPart")
@@ -831,6 +830,7 @@ end)
 
 addToggle(mainTab, "Reach Touch (Auto Toque)", cfg.touch, function(val)
     cfg.touch = val
+    if val then rb() end
 end)
 
 addToggle(mainTab, "Mostrar Botão Flutuante", true, function(val)
@@ -857,6 +857,7 @@ end)
 
 addToggle(mainTab, "ESP de Bolas", cfg.esp, function(val)
     cfg.esp = val
+    if val then rb() end
 end)
 
 addToggle(mainTab, "ESP Apenas Treino", cfg.espTrainingOnly, function(val)
@@ -873,6 +874,7 @@ end)
 
 addToggle(controlTab, "Magnetic Ball", cfg.magneticEnabled, function(val)
     cfg.magneticEnabled = val
+    if val then rb() end
     if not val then
         for ball, _ in pairs(magneticWelds) do
             if ball and ball.Parent then ball.CanCollide = true end
@@ -910,6 +912,7 @@ end)
 
 addToggle(controlTab, "Simular Captura", cfg.autoCatch, function(val)
     cfg.autoCatch = val
+    if val then rb() end
 end)
 
 addSlider(controlTab, "Intensidade Captura", 1, 10, cfg.catchIntensity, "x", function(val)
@@ -1228,6 +1231,7 @@ floatBtn.MouseButton1Click:Connect(function()
 end)
 
 pcall(us)
+pcall(rb)
 pcall(createTPSAlert)
 
 RunService.RenderStepped:Connect(function(delta)
@@ -1365,9 +1369,7 @@ end)
 task.spawn(function()
     while true do
         task.wait(0.5)
-        if cfg.magneticEnabled or cfg.esp or cfg.autoCatch or cfg.touch then
-            pcall(rb)
-        end
+        pcall(rb)
         if not cfg.magneticEnabled then
             for _, ball in ipairs(balls) do
                 pcall(function()
