@@ -1,10 +1,10 @@
 --[[
-    ZUNO HUB - V3.1 PRO (Com AutoCatch e AutoDive)
-    Inclui: BF (Bigfoot), Head, Reach, AutoBall, Super Chute, AutoCatch, AutoDive, ESP, TPS Alert e GUI
+    ZUNO HUB - V3.2 (Sem alterar partes do corpo + Aba Goleiros + Menu Novo)
+    Foco: Reach/BF/Head por proximidade, AutoBall, Super Chute, AutoCatch & AutoDive na aba Goleiros
 ]]
 
 -- ============================================================================
--- 1. SERVIÇOS E REFERÊNCIAS GLOBAIS
+-- 1. SERVIÇOS E REFERÊNCIAS
 -- ============================================================================
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -26,7 +26,7 @@ local function getGuiParent()
     return LocalPlayer:WaitForChild("PlayerGui")
 end
 
-local function safeNotify(titleText, bodyText, durationSec)
+local function notify(titleText, bodyText, durationSec)
     pcall(function()
         StarterGui:SetCore("SendNotification", {
             Title = tostring(titleText or "ZUNO HUB"),
@@ -37,41 +37,40 @@ local function safeNotify(titleText, bodyText, durationSec)
 end
 
 -- ============================================================================
--- 2. CONFIGURAÇÕES CENTRAIS (CFG)
+-- 2. CONFIGURAÇÕES
 -- ============================================================================
 local CFG = {
-    -- Alcances e Hitboxes
-    reach = 16,
-    bfReach = 14,
-    headReach = 13,
-    bfScale = 6.5,
-    headScale = 6.0,
-    bfHeight = 2.2,
+    -- Alcances (sem alterar tamanho físico das partes)
+    reach = 15,
+    bfReach = 13,
+    headReach = 12,
     bfEnabled = false,
     headEnabled = false,
     touchEnabled = false,
     sphereEnabled = false,
 
-    -- Chute, Física, AutoCatch e AutoDive
+    -- Bola & Chute
     kickEnabled = false,
-    kickPower = 6,
-    superKickMult = 1.45,
+    kickPower = 5,
+    superKickMult = 1.25,
     autoBallEnabled = false,
-    magneticStrength = 75,
-    autoCatchEnabled = false,
-    catchReach = 18,
-    catchPower = 7,
-    autoDiveEnabled = false,
-    diveReach = 22,
-    diveSpeed = 62,
-    diveUpForce = 24,
+    magneticStrength = 55,
     autoFollowEnabled = false,
     tpBallEnabled = false,
     controlBallEnabled = false,
-    controlSpeed = 55,
+    controlSpeed = 45,
     trainingMode = false,
 
-    -- Visuais e Alertas
+    -- Goleiros (AutoCatch e AutoDive)
+    autoCatchEnabled = false,
+    catchReach = 16,
+    catchPower = 5,
+    autoDiveEnabled = false,
+    diveReach = 20,
+    diveSpeed = 48,
+    diveUpForce = 18,
+
+    -- Visual & TPS
     espEnabled = false,
     espTrainingOnly = false,
     tpsAlertEnabled = false,
@@ -80,17 +79,17 @@ local CFG = {
     fovValue = 70,
     rgbEnabled = false,
     spinEnabled = false,
-    spinSpeed = 4,
+    spinSpeed = 3,
     skillModeEnabled = false,
-    skillSpeed = 5,
+    skillSpeed = 4,
     showFloatingBallBtn = true,
 
-    -- Performance e Varredura
-    scanCooldown = 0.20,
-    kickCooldown = 0.22,
-    stepCooldown = 0.045,
-    catchCooldown = 0.14,
-    diveCooldown = 0.45,
+    -- Timings & Teclas
+    scanCooldown = 0.25,
+    kickCooldown = 0.28,
+    stepCooldown = 0.06,
+    catchCooldown = 0.18,
+    diveCooldown = 0.55,
     keyToggleGui = Enum.KeyCode.RightControl,
     keyToggleFollow = Enum.KeyCode.RightBracket
 }
@@ -101,7 +100,7 @@ for k, v in pairs(CFG) do
 end
 
 -- ============================================================================
--- 3. ESTADO INTERNO E TABELAS DE CONTROLE
+-- 3. ESTADO INTERNO
 -- ============================================================================
 local State = {
     character = nil,
@@ -118,7 +117,6 @@ local State = {
     dt = 0.016,
     spherePart = nil,
     esps = {},
-    originalPartData = {}, -- [BasePart] = {Size, CanCollide, Massless, Transparency}
     controlTargetBall = nil,
     followTargetBall = nil,
     spectateEnabled = false,
@@ -145,136 +143,29 @@ local FOOT_PARTS = {
 }
 
 local BALL_NAMES = {
-    TPS = true,
-    ESA = true,
-    MRS = true,
-    PRS = true,
-    MPS = true,
-    SSS = true,
-    AIFA = true,
-    RBZ = true,
-    Ball = true,
-    Football = true,
-    SoccerBall = true,
-    Hitbox = true,
-    BallHitbox = true
+    TPS = true, ESA = true, MRS = true, PRS = true, MPS = true, SSS = true, AIFA = true, RBZ = true,
+    Ball = true, Football = true, SoccerBall = true, Hitbox = true, BallHitbox = true
 }
 
 local BALL_PARENT_NAMES = {
-    Ball = true,
-    Football = true,
-    SoccerBall = true,
-    TPS = true,
-    TrainingBall = true
+    Ball = true, Football = true, SoccerBall = true, TPS = true, TrainingBall = true
 }
 
 -- ============================================================================
--- 4. GERENCIAMENTO DE PERSONAGEM E RESTAURAÇÃO DE PARTES
+-- 4. PERSONAGEM E DETECÇÃO
 -- ============================================================================
-local function capturePartSnapshot(part)
-    if not part or not part:IsA("BasePart") then return end
-    if not State.originalPartData[part] then
-        State.originalPartData[part] = {
-            Size = part.Size,
-            CanCollide = part.CanCollide,
-            Massless = part.Massless,
-            Transparency = part.Transparency
-        }
-    end
-end
-
-local function restorePartsMatching(filterFn)
-    for part, snap in pairs(State.originalPartData) do
-        local shouldRestore = (filterFn == nil) or filterFn(part)
-        if shouldRestore then
-            pcall(function()
-                if part and part.Parent and snap then
-                    part.Size = snap.Size
-                    part.CanCollide = snap.CanCollide
-                    part.Massless = snap.Massless
-                    part.Transparency = snap.Transparency
-                end
-            end)
-            State.originalPartData[part] = nil
-        end
-    end
-end
-
-local function applyBigfootHitbox()
-    local char = State.character
-    if not char or not char.Parent then return end
-
-    if not CFG.bfEnabled then
-        restorePartsMatching(function(part)
-            return FOOT_PARTS[part.Name] == true
-        end)
-        return
-    end
-
-    local widthScale = math.clamp(CFG.bfScale, 2, 16)
-    local heightScale = math.clamp(CFG.bfHeight, 1.2, 8)
-
-    for _, child in ipairs(char:GetChildren()) do
-        if child:IsA("BasePart") and FOOT_PARTS[child.Name] then
-            capturePartSnapshot(child)
-            local baseSnap = State.originalPartData[child]
-            local ySize = baseSnap and math.max(baseSnap.Size.Y, heightScale * 0.65) or heightScale
-            pcall(function()
-                child.Massless = true
-                child.CanCollide = false
-                child.Size = Vector3.new(widthScale, ySize, widthScale)
-            end)
-        end
-    end
-end
-
-local function applyHeadHitbox()
-    local char = State.character
-    if not char or not char.Parent then return end
-
-    if not CFG.headEnabled then
-        restorePartsMatching(function(part)
-            return part.Name == "Head"
-        end)
-        return
-    end
-
-    local head = char:FindFirstChild("Head")
-    if head and head:IsA("BasePart") then
-        capturePartSnapshot(head)
-        local scale = math.clamp(CFG.headScale, 2, 16)
-        pcall(function()
-            head.Massless = true
-            head.CanCollide = false
-            head.Size = Vector3.new(scale, scale, scale)
-        end)
-    end
-end
-
-local function refreshCharacter(clearOldSnapshots)
-    if clearOldSnapshots then
-        restorePartsMatching(nil)
-    end
+local function refreshCharacter()
     local char = LocalPlayer.Character
     State.character = char
     if char then
         State.humanoid = char:FindFirstChildOfClass("Humanoid")
         State.hrp = char:FindFirstChild("HumanoidRootPart")
-        if CFG.bfEnabled then
-            applyBigfootHitbox()
-        end
-        if CFG.headEnabled then
-            applyHeadHitbox()
-        end
     else
         State.humanoid = nil
         State.hrp = nil
     end
 end
 
--- ============================================================================
--- 5. DETECÇÃO DE BOLAS, TPS E PARTES DO CORPO
--- ============================================================================
 local function isValidBallPart(inst)
     if not inst or not inst:IsA("BasePart") then return false end
     if BALL_NAMES[inst.Name] then return true end
@@ -305,7 +196,7 @@ end
 
 local function getClosestBall()
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return nil end
 
@@ -327,7 +218,7 @@ end
 
 local function getClosestTPS()
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return nil end
 
@@ -394,7 +285,7 @@ local function getMoveDirection()
 end
 
 -- ============================================================================
--- 6. FÍSICA DA BOLA, SUPER CHUTE, BF, HEAD, AUTOCATCH E AUTODIVE
+-- 5. FÍSICA DE ALCANCE (BF / HEAD / REACH), CHUTE, AUTOCATCH E AUTODIVE
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
     if not firetouchinterest or not ball or not part then return end
@@ -407,35 +298,19 @@ end
 local function pushBallVelocity(ball, vel, duration)
     if not ball or not ball.Parent or ball.Anchored then return end
     pcall(function()
-        if sethiddenproperty then
-            pcall(function()
-                sethiddenproperty(ball, "NetworkOwnershipRule", Enum.NetworkOwnership.Manual)
-            end)
-        end
-        if setnetworkowner then
-            pcall(function()
-                setnetworkowner(ball, LocalPlayer)
-            end)
-        end
-
-        local oldMag = ball:FindFirstChild("CLB_Mag")
-        if oldMag then
-            oldMag:Destroy()
-        end
-
         local bv = ball:FindFirstChild("ZUNO_Force")
         if not bv then
             bv = Instance.new("BodyVelocity")
             bv.Name = "ZUNO_Force"
-            bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-            bv.P = 1500
+            bv.MaxForce = Vector3.new(65000, 65000, 65000)
+            bv.P = 1100
             bv.Parent = ball
         end
-        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+        bv.MaxForce = Vector3.new(65000, 65000, 65000)
         bv.Velocity = vel
-        ball.AssemblyLinearVelocity = vel
+        ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity:Lerp(vel, 0.65)
 
-        task.delay(duration or 0.14, function()
+        task.delay(duration or 0.12, function()
             pcall(function()
                 if bv and bv.Parent then
                     bv:Destroy()
@@ -450,13 +325,13 @@ local function executeSuperKick(ball, maxDist)
     local now = tick()
     if now - State.lastKick < CFG.kickCooldown then return false end
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp or not ball or not ball.Parent or ball.Anchored then return false end
 
     local toBall = ball.Position - State.hrp.Position
     local dist = toBall.Magnitude
-    if dist > (maxDist or (CFG.reach + 4)) then
+    if dist > (maxDist or (CFG.reach + 3)) then
         return false
     end
 
@@ -466,8 +341,8 @@ local function executeSuperKick(ball, maxDist)
     if dirNorm:Dot(aimDir) > -0.35 or (State.humanoid and State.humanoid.MoveDirection.Magnitude <= 0.05) then
         State.lastKick = now
         local mult = (CFG.kickPower / 10) * CFG.superKickMult
-        local horizSpeed = math.clamp(42 + (CFG.kickPower * 16) * mult, 40, 210)
-        local upSpeed = math.clamp(7 + (CFG.kickPower * 3.8) * mult, 7, 58)
+        local horizSpeed = math.clamp(34 + (CFG.kickPower * 11) * mult, 34, 145)
+        local upSpeed = math.clamp(6 + (CFG.kickPower * 2.8) * mult, 6, 38)
 
         local blend = Vector3.new(
             aimDir.X * 0.72 + dirNorm.X * 0.28,
@@ -483,133 +358,16 @@ local function executeSuperKick(ball, maxDist)
         blend = blend.Unit
 
         local kickVel = Vector3.new(blend.X * horizSpeed, upSpeed, blend.Z * horizSpeed)
-        pushBallVelocity(ball, kickVel, 0.18)
+        pushBallVelocity(ball, kickVel, 0.14)
         return true
     end
     return false
 end
 
-local function stepAutoCatch()
-    if not CFG.autoCatchEnabled then return end
-    local now = tick()
-    if now - State.lastCatch < CFG.catchCooldown then return end
-    if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
-    end
-    if not State.hrp then return end
-
-    local list = (#State.balls > 0) and State.balls or scanBalls(false)
-    local parts = getCharacterParts()
-    local catchCenter = State.hrp.Position + (State.hrp.CFrame.LookVector * 1.4)
-
-    for _, ball in ipairs(list) do
-        if ball and ball.Parent and not ball.Anchored then
-            local dist = (ball.Position - State.hrp.Position).Magnitude
-            if dist <= CFG.catchReach then
-                State.lastCatch = now
-                for _, part in ipairs(parts) do
-                    if part and part.Parent then
-                        triggerTouchOnPart(ball, part)
-                    end
-                end
-
-                local toAnchor = catchCenter - ball.Position
-                local pullSpeed = math.clamp(18 + (CFG.catchPower * 7.5), 20, 120)
-                local pullVel = (toAnchor.Magnitude > 0.05)
-                    and (toAnchor.Unit * pullSpeed + Vector3.new(0, 2.5, 0))
-                    or Vector3.new(0, 2, 0)
-
-                pcall(function()
-                    local bv = ball:FindFirstChild("ZUNO_Catch")
-                    if not bv then
-                        bv = Instance.new("BodyVelocity")
-                        bv.Name = "ZUNO_Catch"
-                        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-                        bv.P = 1600
-                        bv.Parent = ball
-                    end
-                    bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-                    bv.Velocity = pullVel
-                    ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity:Lerp(pullVel, 0.55)
-                    ball.AssemblyAngularVelocity = Vector3.zero
-
-                    task.delay(0.14, function()
-                        pcall(function()
-                            if bv and bv.Parent then bv:Destroy() end
-                        end)
-                    end)
-                end)
-            end
-        end
-    end
-end
-
-local function stepAutoDive()
-    if not CFG.autoDiveEnabled then return end
-    local now = tick()
-    if now - State.lastDive < CFG.diveCooldown then return end
-    if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
-    end
-    if not State.hrp then return end
-
-    local list = (#State.balls > 0) and State.balls or scanBalls(false)
-    for _, ball in ipairs(list) do
-        if ball and ball.Parent and not ball.Anchored then
-            local toBall = ball.Position - State.hrp.Position
-            local dist = toBall.Magnitude
-            if dist <= CFG.diveReach and dist > 2.0 then
-                -- Verifica se a bola está vindo na direção do jogador ou próxima
-                local ballVel = ball.AssemblyLinearVelocity
-                local incoming = (ballVel.Magnitude > 8) and (ballVel.Unit:Dot((-toBall.Unit)) > 0.15) or (dist <= CFG.diveReach * 0.65)
-                if incoming then
-                    State.lastDive = now
-                    local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
-                    if flatDir.Magnitude < 0.05 then
-                        flatDir = Vector3.new(State.hrp.CFrame.LookVector.X, 0, State.hrp.CFrame.LookVector.Z)
-                    end
-                    if flatDir.Magnitude < 0.05 then
-                        flatDir = Vector3.new(0, 0, -1)
-                    end
-                    flatDir = flatDir.Unit
-
-                    local yBoost = math.clamp((ball.Position.Y - State.hrp.Position.Y) * 1.6 + CFG.diveUpForce * 0.45, 6, CFG.diveUpForce)
-                    local diveVel = Vector3.new(flatDir.X * CFG.diveSpeed, yBoost, flatDir.Z * CFG.diveSpeed)
-
-                    pcall(function()
-                        if State.humanoid then
-                            State.humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-                        end
-                        State.hrp.CFrame = CFrame.lookAt(State.hrp.Position, State.hrp.Position + flatDir)
-                        local hrpBv = State.hrp:FindFirstChild("ZUNO_Dive")
-                        if not hrpBv then
-                            hrpBv = Instance.new("BodyVelocity")
-                            hrpBv.Name = "ZUNO_Dive"
-                            hrpBv.MaxForce = Vector3.new(1e5, 8e4, 1e5)
-                            hrpBv.P = 1500
-                            hrpBv.Parent = State.hrp
-                        end
-                        hrpBv.MaxForce = Vector3.new(1e5, 8e4, 1e5)
-                        hrpBv.Velocity = diveVel
-                        State.hrp.AssemblyLinearVelocity = diveVel
-
-                        task.delay(0.22, function()
-                            pcall(function()
-                                if hrpBv and hrpBv.Parent then hrpBv:Destroy() end
-                            end)
-                        end)
-                    end)
-                    break
-                end
-            end
-        end
-    end
-end
-
 local function stepReachTouch()
     if not CFG.touchEnabled then return end
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return end
 
@@ -643,7 +401,7 @@ local function stepReachTouch()
                     local kickDir = Vector3.new(dir.X * 0.45 + moveDir.X * 0.55, 0.14, dir.Z * 0.45 + moveDir.Z * 0.55)
                     if kickDir.Magnitude > 0.01 then
                         kickDir = kickDir.Unit
-                        pushBallVelocity(ball, Vector3.new(kickDir.X * 32, 4, kickDir.Z * 32), 0.10)
+                        pushBallVelocity(ball, Vector3.new(kickDir.X * 28, 4, kickDir.Z * 28), 0.10)
                     end
                 end
             end
@@ -651,14 +409,14 @@ local function stepReachTouch()
     end
 end
 
+-- BF por proximidade/alcance (sem alterar o Size das pernas/pés)
 local function stepBigfoot()
     if not CFG.bfEnabled then return end
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return end
 
-    applyBigfootHitbox()
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
     local feet = getFootParts()
     local moveDir = getMoveDirection()
@@ -691,7 +449,7 @@ local function stepBigfoot()
                     local kickDir = Vector3.new(dir.X * 0.35 + moveDir.X * 0.65, 0.18, dir.Z * 0.35 + moveDir.Z * 0.65)
                     if kickDir.Magnitude > 0.01 then
                         kickDir = kickDir.Unit
-                        pushBallVelocity(ball, Vector3.new(kickDir.X * 44, 7, kickDir.Z * 44), 0.12)
+                        pushBallVelocity(ball, Vector3.new(kickDir.X * 36, 6, kickDir.Z * 36), 0.11)
                     end
                 end
             end
@@ -699,14 +457,14 @@ local function stepBigfoot()
     end
 end
 
+-- Head por proximidade/alcance (sem alterar o Size da cabeça)
 local function stepHead()
     if not CFG.headEnabled then return end
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return end
 
-    applyHeadHitbox()
     local head = getHeadPart()
     if not head then return end
 
@@ -726,10 +484,10 @@ local function stepHead()
                     State.lastHeadStep = tick()
                     local toBall = ball.Position - head.Position
                     local dir = toBall.Magnitude > 0.01 and toBall.Unit or moveDir
-                    local headerDir = Vector3.new(dir.X * 0.45 + moveDir.X * 0.55, 0.32, dir.Z * 0.45 + moveDir.Z * 0.55)
+                    local headerDir = Vector3.new(dir.X * 0.45 + moveDir.X * 0.55, 0.30, dir.Z * 0.45 + moveDir.Z * 0.55)
                     if headerDir.Magnitude > 0.01 then
                         headerDir = headerDir.Unit
-                        pushBallVelocity(ball, Vector3.new(headerDir.X * 36, 12, headerDir.Z * 36), 0.13)
+                        pushBallVelocity(ball, Vector3.new(headerDir.X * 32, 10, headerDir.Z * 32), 0.12)
                     end
                 end
             end
@@ -740,14 +498,14 @@ end
 local function stepAutoBall()
     if not CFG.autoBallEnabled then return end
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return end
 
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
     local moveDir = getMoveDirection()
-    local leadPos = State.hrp.Position + (moveDir * 2.4)
-    local maxDist = CFG.reach + 28
+    local leadPos = State.hrp.Position + (moveDir * 2.2)
+    local maxDist = CFG.reach + 24
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
@@ -756,24 +514,24 @@ local function stepAutoBall()
 
             if dist <= maxDist and dist > 1.2 then
                 local dir = delta.Unit
-                local speed = math.clamp(CFG.magneticStrength * 0.9 + (dist * 1.6), 20, 165)
-                local yVel = math.clamp(delta.Y * 4.5, -14, 16)
+                local speed = math.clamp(CFG.magneticStrength * 0.85 + (dist * 1.3), 18, 125)
+                local yVel = math.clamp(delta.Y * 4, -12, 14)
 
                 pcall(function()
                     local bv = ball:FindFirstChild("CLB_Mag")
                     if not bv then
                         bv = Instance.new("BodyVelocity")
                         bv.Name = "CLB_Mag"
-                        bv.MaxForce = Vector3.new(1e5, 8e4, 1e5)
-                        bv.P = 1400
+                        bv.MaxForce = Vector3.new(60000, 45000, 60000)
+                        bv.P = 1100
                         bv.Parent = ball
                     end
-                    bv.MaxForce = Vector3.new(1e5, 8e4, 1e5)
+                    bv.MaxForce = Vector3.new(60000, 45000, 60000)
                     bv.Velocity = Vector3.new(dir.X * speed, yVel, dir.Z * speed)
 
                     local curVel = ball.AssemblyLinearVelocity
                     if curVel.Magnitude > speed + 16 then
-                        ball.AssemblyLinearVelocity = curVel:Lerp(bv.Velocity, 0.4)
+                        ball.AssemblyLinearVelocity = curVel:Lerp(bv.Velocity, 0.35)
                     end
                 end)
             else
@@ -781,6 +539,124 @@ local function stepAutoBall()
                     local bv = ball:FindFirstChild("CLB_Mag")
                     if bv then bv:Destroy() end
                 end)
+            end
+        end
+    end
+end
+
+-- Goleiro: AutoCatch
+local function stepAutoCatch()
+    if not CFG.autoCatchEnabled then return end
+    local now = tick()
+    if now - State.lastCatch < CFG.catchCooldown then return end
+    if not State.hrp or not State.hrp.Parent then
+        refreshCharacter()
+    end
+    if not State.hrp then return end
+
+    local list = (#State.balls > 0) and State.balls or scanBalls(false)
+    local parts = getCharacterParts()
+    local catchAnchor = State.hrp.Position + (State.hrp.CFrame.LookVector * 1.3)
+
+    for _, ball in ipairs(list) do
+        if ball and ball.Parent and not ball.Anchored then
+            local dist = (ball.Position - State.hrp.Position).Magnitude
+            if dist <= CFG.catchReach then
+                State.lastCatch = now
+                for _, part in ipairs(parts) do
+                    if part and part.Parent then
+                        triggerTouchOnPart(ball, part)
+                    end
+                end
+
+                local toAnchor = catchAnchor - ball.Position
+                local speed = math.clamp(16 + (CFG.catchPower * 6.5), 18, 95)
+                local pullVel = (toAnchor.Magnitude > 0.05)
+                    and (toAnchor.Unit * speed + Vector3.new(0, 2, 0))
+                    or Vector3.new(0, 2, 0)
+
+                pcall(function()
+                    local bv = ball:FindFirstChild("ZUNO_Catch")
+                    if not bv then
+                        bv = Instance.new("BodyVelocity")
+                        bv.Name = "ZUNO_Catch"
+                        bv.MaxForce = Vector3.new(65000, 65000, 65000)
+                        bv.P = 1200
+                        bv.Parent = ball
+                    end
+                    bv.MaxForce = Vector3.new(65000, 65000, 65000)
+                    bv.Velocity = pullVel
+                    ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity:Lerp(pullVel, 0.5)
+                    ball.AssemblyAngularVelocity = Vector3.zero
+
+                    task.delay(0.14, function()
+                        pcall(function()
+                            if bv and bv.Parent then bv:Destroy() end
+                        end)
+                    end)
+                end)
+            end
+        end
+    end
+end
+
+-- Goleiro: AutoDive
+local function stepAutoDive()
+    if not CFG.autoDiveEnabled then return end
+    local now = tick()
+    if now - State.lastDive < CFG.diveCooldown then return end
+    if not State.hrp or not State.hrp.Parent then
+        refreshCharacter()
+    end
+    if not State.hrp then return end
+
+    local list = (#State.balls > 0) and State.balls or scanBalls(false)
+    for _, ball in ipairs(list) do
+        if ball and ball.Parent and not ball.Anchored then
+            local toBall = ball.Position - State.hrp.Position
+            local dist = toBall.Magnitude
+            if dist <= CFG.diveReach and dist > 2.2 then
+                local ballVel = ball.AssemblyLinearVelocity
+                local incoming = (ballVel.Magnitude > 8) and (ballVel.Unit:Dot((-toBall.Unit)) > 0.15) or (dist <= CFG.diveReach * 0.65)
+                if incoming then
+                    State.lastDive = now
+                    local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
+                    if flatDir.Magnitude < 0.05 then
+                        flatDir = Vector3.new(State.hrp.CFrame.LookVector.X, 0, State.hrp.CFrame.LookVector.Z)
+                    end
+                    if flatDir.Magnitude < 0.05 then
+                        flatDir = Vector3.new(0, 0, -1)
+                    end
+                    flatDir = flatDir.Unit
+
+                    local yBoost = math.clamp((ball.Position.Y - State.hrp.Position.Y) * 1.4 + CFG.diveUpForce * 0.4, 5, CFG.diveUpForce)
+                    local diveVel = Vector3.new(flatDir.X * CFG.diveSpeed, yBoost, flatDir.Z * CFG.diveSpeed)
+
+                    pcall(function()
+                        if State.humanoid then
+                            State.humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                        end
+                        State.hrp.CFrame = CFrame.lookAt(State.hrp.Position, State.hrp.Position + flatDir)
+                        local hrpBv = State.hrp:FindFirstChild("ZUNO_Dive")
+                        if not hrpBv then
+                            hrpBv = Instance.new("BodyVelocity")
+                            hrpBv.Name = "ZUNO_Dive"
+                            hrpBv.MaxForce = Vector3.new(65000, 50000, 65000)
+                            hrpBv.P = 1150
+                            hrpBv.Parent = State.hrp
+                        end
+                        hrpBv.MaxForce = Vector3.new(65000, 50000, 65000)
+                        hrpBv.Velocity = diveVel
+                        State.hrp.AssemblyLinearVelocity = State.hrp.AssemblyLinearVelocity:Lerp(diveVel, 0.7)
+
+                        task.delay(0.20, function()
+                            pcall(function()
+                                if hrpBv and hrpBv.Parent then hrpBv:Destroy() end
+                            end)
+                        end)
+                    end)
+                    break
+                end
             end
         end
     end
@@ -802,7 +678,7 @@ local function clearBallForces(nameFilter)
 end
 
 -- ============================================================================
--- 7. OUTRAS FUNÇÕES (FOLLOW, TP, CONTROL, SPIN, SKILL, RGB, FOV, ESP, TPS)
+-- 6. DEMAIS FUNÇÕES (FOLLOW, TP, CONTROL, SPIN, SKILL, RGB, FOV, ESP, TPS)
 -- ============================================================================
 local function updateFloatFollowButton()
     local btn = State.uiReferences.floatBtn
@@ -810,12 +686,12 @@ local function updateFloatFollowButton()
     if not btn then return end
     if CFG.autoFollowEnabled then
         btn.Text = "SEGUIR: ON"
-        btn.TextColor3 = Color3.fromRGB(70, 255, 110)
-        if stroke then stroke.Color = Color3.fromRGB(70, 255, 110) end
+        btn.TextColor3 = Color3.fromRGB(75, 255, 130)
+        if stroke then stroke.Color = Color3.fromRGB(75, 255, 130) end
     else
         btn.Text = "SEGUIR: OFF"
-        btn.TextColor3 = Color3.fromRGB(255, 75, 75)
-        if stroke then stroke.Color = Color3.fromRGB(255, 60, 60) end
+        btn.TextColor3 = Color3.fromRGB(255, 90, 90)
+        if stroke then stroke.Color = Color3.fromRGB(255, 90, 90) end
     end
 end
 
@@ -835,7 +711,7 @@ end
 local function stepAutoFollow()
     if not CFG.autoFollowEnabled then return end
     if not State.humanoid or not State.hrp then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.humanoid or not State.hrp then return end
 
@@ -849,7 +725,7 @@ end
 
 local function teleportToClosestBall()
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return end
     local closest = getClosestBall()
@@ -890,7 +766,7 @@ local function stepControlBall()
             if not bv then
                 bv = Instance.new("BodyVelocity")
                 bv.Name = "CLB_Ctrl"
-                bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                bv.MaxForce = Vector3.new(75000, 75000, 75000)
                 bv.Parent = ball
             end
             bv.Velocity = moveDir * CFG.controlSpeed
@@ -902,7 +778,7 @@ end
 local function stepSpin()
     if not CFG.spinEnabled then return end
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return end
     State.spinAngle += (State.dt or 0.016) * CFG.spinSpeed * 2.5
@@ -912,7 +788,7 @@ end
 local function stepSkillMode()
     if not CFG.skillModeEnabled then return end
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return end
 
@@ -923,7 +799,7 @@ local function stepSkillMode()
             State.skillTimer = 0
             State.skillPhase = (State.skillPhase + 1) % 4
         end
-        local s = math.sin(State.skillTimer * math.pi) * 2.2
+        local s = math.sin(State.skillTimer * math.pi) * 2.0
         local offset
         if State.skillPhase == 0 then
             offset = State.hrp.CFrame.LookVector * s
@@ -934,8 +810,8 @@ local function stepSkillMode()
         else
             offset = -State.hrp.CFrame.LookVector * s
         end
-        local goalPos = State.hrp.Position + offset + Vector3.new(0, -1.4, 0)
-        closest.CFrame = CFrame.new(closest.Position:Lerp(goalPos, 0.35), closest.Position)
+        local goalPos = State.hrp.Position + offset + Vector3.new(0, -1.3, 0)
+        closest.CFrame = CFrame.new(closest.Position:Lerp(goalPos, 0.3), closest.Position)
         closest.AssemblyLinearVelocity = Vector3.zero
         closest.AssemblyAngularVelocity = Vector3.zero
     end
@@ -992,9 +868,9 @@ local function updateReachSphere()
         p.Shape = Enum.PartType.Ball
         p.Anchored = true
         p.CanCollide = false
-        p.Transparency = 0.78
+        p.Transparency = 0.8
         p.Material = Enum.Material.ForceField
-        p.Color = Color3.fromRGB(255, 65, 65)
+        p.Color = Color3.fromRGB(56, 189, 248)
         p.Parent = Workspace
         State.spherePart = p
     end
@@ -1010,20 +886,16 @@ local function ensureTPSAlertGui()
     frame.Name = "ZUNO_TPSAlert"
     frame.Size = UDim2.new(0, 310, 0, 82)
     frame.Position = UDim2.new(0.5, -155, 0.1, 0)
-    frame.BackgroundColor3 = Color3.fromRGB(235, 45, 45)
+    frame.BackgroundColor3 = Color3.fromRGB(220, 38, 38)
     frame.BackgroundTransparency = 0.15
     frame.BorderSizePixel = 0
     frame.Visible = false
     frame.Parent = getGuiParent()
 
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 10)
-    corner.Parent = frame
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(255, 220, 120)
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+    local stroke = Instance.new("UIStroke", frame)
+    stroke.Color = Color3.fromRGB(250, 204, 21)
     stroke.Thickness = 2
-    stroke.Parent = frame
 
     local lblTitle = Instance.new("TextLabel")
     lblTitle.Size = UDim2.new(1, -20, 0.5, 0)
@@ -1031,7 +903,7 @@ local function ensureTPSAlertGui()
     lblTitle.BackgroundTransparency = 1
     lblTitle.Text = "TPS PROXIMA!"
     lblTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-    lblTitle.TextSize = 22
+    lblTitle.TextSize = 21
     lblTitle.Font = Enum.Font.GothamBold
     lblTitle.Parent = frame
 
@@ -1041,8 +913,8 @@ local function ensureTPSAlertGui()
     lblDist.Position = UDim2.new(0, 10, 0.5, -2)
     lblDist.BackgroundTransparency = 1
     lblDist.Text = "Distancia: 0.0 studs"
-    lblDist.TextColor3 = Color3.fromRGB(255, 245, 190)
-    lblDist.TextSize = 16
+    lblDist.TextColor3 = Color3.fromRGB(254, 249, 195)
+    lblDist.TextSize = 15
     lblDist.Font = Enum.Font.Gotham
     lblDist.Parent = frame
 
@@ -1057,7 +929,7 @@ local function stepTPSAlert()
         return
     end
     if not State.hrp or not State.hrp.Parent then
-        refreshCharacter(false)
+        refreshCharacter()
     end
     if not State.hrp then return end
 
@@ -1114,7 +986,7 @@ local function stepESP()
                     local bb = Instance.new("BillboardGui")
                     bb.Name = "ZUNO_ESP"
                     bb.Adornee = ball
-                    bb.Size = UDim2.new(0, 70, 0, 36)
+                    bb.Size = UDim2.new(0, 72, 0, 36)
                     bb.StudsOffset = Vector3.new(0, 2.8, 0)
                     bb.AlwaysOnTop = true
                     bb.Parent = getGuiParent()
@@ -1123,7 +995,7 @@ local function stepESP()
                     nameLbl.Size = UDim2.new(1, 0, 0.5, 0)
                     nameLbl.BackgroundTransparency = 1
                     nameLbl.Text = ball.Name
-                    nameLbl.TextColor3 = (ball.Name == "TPS") and Color3.fromRGB(255, 70, 70) or Color3.fromRGB(80, 255, 120)
+                    nameLbl.TextColor3 = (ball.Name == "TPS") and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(74, 222, 128)
                     nameLbl.TextStrokeTransparency = 0.3
                     nameLbl.TextScaled = true
                     nameLbl.Font = Enum.Font.GothamBold
@@ -1135,7 +1007,7 @@ local function stepESP()
                     distLbl.Position = UDim2.new(0, 0, 0.5, 0)
                     distLbl.BackgroundTransparency = 1
                     distLbl.Text = "0m"
-                    distLbl.TextColor3 = Color3.fromRGB(255, 240, 120)
+                    distLbl.TextColor3 = Color3.fromRGB(250, 204, 21)
                     distLbl.TextStrokeTransparency = 0.3
                     distLbl.TextScaled = true
                     distLbl.Font = Enum.Font.Gotham
@@ -1143,9 +1015,9 @@ local function stepESP()
 
                     local hl = Instance.new("Highlight")
                     hl.Adornee = ball
-                    hl.FillColor = (ball.Name == "TPS") and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(60, 255, 110)
+                    hl.FillColor = (ball.Name == "TPS") and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(34, 197, 94)
                     hl.FillTransparency = 0.55
-                    hl.OutlineColor = Color3.fromRGB(255, 220, 120)
+                    hl.OutlineColor = Color3.fromRGB(250, 204, 21)
                     hl.Parent = getGuiParent()
 
                     State.esps[ball] = {bb = bb, distLbl = distLbl, hl = hl}
@@ -1201,276 +1073,328 @@ local function stopSpectate()
 end
 
 -- ============================================================================
--- 8. INTERFACE GRÁFICA (GUI MODULAR E DRAGGABLE)
+-- 7. NOVO MENU PROFISSIONAL (PÁGINAS: HITBOX, BOLA & CHUTE, GOLEIROS, VISUAL, ESPECTAR)
 -- ============================================================================
 local function buildInterface()
     local parentGui = getGuiParent()
-    local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V3_GUI")
+    local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V32_GUI")
     if existingMain then existingMain:Destroy() end
-    local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V3_FLOAT")
+    local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V32_FLOAT")
     if existingFloat then existingFloat:Destroy() end
 
     local screenGui = Instance.new("ScreenGui")
-    screenGui.Name = "ZUNO_HUB_V3_GUI"
+    screenGui.Name = "ZUNO_HUB_V32_GUI"
     screenGui.ResetOnSpawn = false
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     pcall(function() screenGui.Parent = parentGui end)
 
+    -- Paleta moderna dark slate + acento ciano/azul elétrico
+    local C_BG = Color3.fromRGB(15, 18, 26)
+    local C_SIDE = Color3.fromRGB(20, 24, 34)
+    local C_CARD = Color3.fromRGB(26, 31, 44)
+    local C_ACCENT = Color3.fromRGB(14, 165, 233)
+    local C_ON = Color3.fromRGB(34, 197, 94)
+    local C_OFF = Color3.fromRGB(51, 65, 85)
+    local C_TEXT = Color3.fromRGB(241, 245, 249)
+    local C_MUTED = Color3.fromRGB(148, 163, 184)
+
     local mainFrame = Instance.new("Frame")
     mainFrame.Name = "MainFrame"
-    mainFrame.Size = UDim2.new(0, 540, 0, 420)
-    mainFrame.Position = UDim2.new(0.5, -270, 0.5, -210)
-    mainFrame.BackgroundColor3 = Color3.fromRGB(18, 19, 25)
+    mainFrame.Size = UDim2.new(0, 560, 0, 430)
+    mainFrame.Position = UDim2.new(0.5, -280, 0.5, -215)
+    mainFrame.BackgroundColor3 = C_BG
     mainFrame.BorderSizePixel = 0
     mainFrame.Active = true
     mainFrame.Draggable = true
     mainFrame.Visible = true
     mainFrame.Parent = screenGui
 
-    local mainCorner = Instance.new("UICorner")
-    mainCorner.CornerRadius = UDim.new(0, 10)
-    mainCorner.Parent = mainFrame
+    Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
+    local mStroke = Instance.new("UIStroke", mainFrame)
+    mStroke.Color = C_ACCENT
+    mStroke.Thickness = 1.5
+    mStroke.Transparency = 0.25
 
-    local mainStroke = Instance.new("UIStroke")
-    mainStroke.Color = Color3.fromRGB(255, 60, 60)
-    mainStroke.Thickness = 2
-    mainStroke.Parent = mainFrame
+    -- Header
+    local header = Instance.new("Frame")
+    header.Size = UDim2.new(1, 0, 0, 46)
+    header.BackgroundColor3 = C_SIDE
+    header.BorderSizePixel = 0
+    header.Parent = mainFrame
+    Instance.new("UICorner", header).CornerRadius = UDim.new(0, 12)
 
-    local topBar = Instance.new("Frame")
-    topBar.Size = UDim2.new(1, 0, 0, 42)
-    topBar.BackgroundColor3 = Color3.fromRGB(13, 14, 19)
-    topBar.BorderSizePixel = 0
-    topBar.Parent = mainFrame
+    local brandTag = Instance.new("Frame")
+    brandTag.Size = UDim2.new(0, 6, 0, 22)
+    brandTag.Position = UDim2.new(0, 14, 0.5, -11)
+    brandTag.BackgroundColor3 = C_ACCENT
+    brandTag.BorderSizePixel = 0
+    brandTag.Parent = header
+    Instance.new("UICorner", brandTag).CornerRadius = UDim.new(1, 0)
 
-    local topCorner = Instance.new("UICorner")
-    topCorner.CornerRadius = UDim.new(0, 10)
-    topCorner.Parent = topBar
+    local titleLbl = Instance.new("TextLabel")
+    titleLbl.Size = UDim2.new(0.55, 0, 0, 22)
+    titleLbl.Position = UDim2.new(0, 28, 0, 5)
+    titleLbl.BackgroundTransparency = 1
+    titleLbl.Text = "ZUNO HUB"
+    titleLbl.TextColor3 = C_TEXT
+    titleLbl.TextSize = 16
+    titleLbl.Font = Enum.Font.GothamBold
+    titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    titleLbl.Parent = header
 
-    local titleLabel = Instance.new("TextLabel")
-    titleLabel.Size = UDim2.new(1, -100, 1, 0)
-    titleLabel.Position = UDim2.new(0, 14, 0, 0)
-    titleLabel.BackgroundTransparency = 1
-    titleLabel.Text = "ZUNO HUB V3.1 - CATCH & DIVE"
-    titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-    titleLabel.TextSize = 16
-    titleLabel.Font = Enum.Font.GothamBold
-    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-    titleLabel.Parent = topBar
+    local subLbl = Instance.new("TextLabel")
+    subLbl.Size = UDim2.new(0.65, 0, 0, 14)
+    subLbl.Position = UDim2.new(0, 28, 0, 25)
+    subLbl.BackgroundTransparency = 1
+    subLbl.Text = "V3.2  •  SAFE HITBOX & GOLEIROS"
+    subLbl.TextColor3 = C_MUTED
+    subLbl.TextSize = 10
+    subLbl.Font = Enum.Font.GothamBold
+    subLbl.TextXAlignment = Enum.TextXAlignment.Left
+    subLbl.Parent = header
 
     local minBtn = Instance.new("TextButton")
     minBtn.Size = UDim2.new(0, 30, 0, 28)
-    minBtn.Position = UDim2.new(1, -72, 0.5, -14)
-    minBtn.BackgroundColor3 = Color3.fromRGB(55, 58, 72)
-    minBtn.Text = "-"
-    minBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    minBtn.Position = UDim2.new(1, -74, 0.5, -14)
+    minBtn.BackgroundColor3 = C_CARD
+    minBtn.Text = "—"
+    minBtn.TextColor3 = C_TEXT
     minBtn.Font = Enum.Font.GothamBold
-    minBtn.TextSize = 16
-    minBtn.Parent = topBar
-    Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
+    minBtn.TextSize = 13
+    minBtn.Parent = header
+    Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 7)
 
     local closeBtn = Instance.new("TextButton")
     closeBtn.Size = UDim2.new(0, 30, 0, 28)
-    closeBtn.Position = UDim2.new(1, -36, 0.5, -14)
-    closeBtn.BackgroundColor3 = Color3.fromRGB(210, 45, 45)
+    closeBtn.Position = UDim2.new(1, -38, 0.5, -14)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
     closeBtn.Text = "X"
-    closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    closeBtn.TextColor3 = C_TEXT
     closeBtn.Font = Enum.Font.GothamBold
-    closeBtn.TextSize = 14
-    closeBtn.Parent = topBar
-    Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+    closeBtn.TextSize = 13
+    closeBtn.Parent = header
+    Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 7)
 
-    minBtn.MouseButton1Click:Connect(function()
-        mainFrame.Visible = false
-    end)
-    closeBtn.MouseButton1Click:Connect(function()
-        mainFrame.Visible = false
-    end)
+    minBtn.MouseButton1Click:Connect(function() mainFrame.Visible = false end)
+    closeBtn.MouseButton1Click:Connect(function() mainFrame.Visible = false end)
 
+    -- Sidebar de páginas
     local sidebar = Instance.new("Frame")
-    sidebar.Size = UDim2.new(0, 135, 1, -42)
-    sidebar.Position = UDim2.new(0, 0, 0, 42)
-    sidebar.BackgroundColor3 = Color3.fromRGB(23, 24, 31)
+    sidebar.Size = UDim2.new(0, 148, 1, -46)
+    sidebar.Position = UDim2.new(0, 0, 0, 46)
+    sidebar.BackgroundColor3 = C_SIDE
     sidebar.BorderSizePixel = 0
     sidebar.Parent = mainFrame
 
-    local contentArea = Instance.new("Frame")
-    contentArea.Size = UDim2.new(1, -135, 1, -42)
-    contentArea.Position = UDim2.new(0, 135, 0, 42)
-    contentArea.BackgroundTransparency = 1
-    contentArea.Parent = mainFrame
+    local pageHost = Instance.new("Frame")
+    pageHost.Size = UDim2.new(1, -148, 1, -46)
+    pageHost.Position = UDim2.new(0, 148, 0, 46)
+    pageHost.BackgroundTransparency = 1
+    pageHost.Parent = mainFrame
 
-    local tabList = {}
-    local function addTab(tabName)
-        local idx = #tabList
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, -12, 0, 34)
-        btn.Position = UDim2.new(0, 6, 0, 8 + idx * 40)
-        btn.BackgroundColor3 = Color3.fromRGB(34, 36, 46)
-        btn.Text = tabName
-        btn.TextColor3 = Color3.fromRGB(210, 210, 220)
-        btn.Font = Enum.Font.GothamBold
-        btn.TextSize = 13
-        btn.Parent = sidebar
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    local pages = {}
+    local function createPage(pageName)
+        local idx = #pages
+        local navBtn = Instance.new("TextButton")
+        navBtn.Size = UDim2.new(1, -14, 0, 36)
+        navBtn.Position = UDim2.new(0, 7, 0, 10 + idx * 42)
+        navBtn.BackgroundColor3 = C_CARD
+        navBtn.Text = pageName
+        navBtn.TextColor3 = C_MUTED
+        navBtn.Font = Enum.Font.GothamBold
+        navBtn.TextSize = 12
+        navBtn.Parent = sidebar
+        Instance.new("UICorner", navBtn).CornerRadius = UDim.new(0, 8)
 
-        local scroll = Instance.new("ScrollingFrame")
-        scroll.Size = UDim2.new(1, -12, 1, -12)
-        scroll.Position = UDim2.new(0, 6, 0, 6)
-        scroll.BackgroundTransparency = 1
-        scroll.BorderSizePixel = 0
-        scroll.ScrollBarThickness = 4
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-        scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-        scroll.Visible = false
-        scroll.Parent = contentArea
+        local pageScroll = Instance.new("ScrollingFrame")
+        pageScroll.Name = "Page_" .. pageName
+        pageScroll.Size = UDim2.new(1, -16, 1, -14)
+        pageScroll.Position = UDim2.new(0, 8, 0, 7)
+        pageScroll.BackgroundTransparency = 1
+        pageScroll.BorderSizePixel = 0
+        pageScroll.ScrollBarThickness = 4
+        pageScroll.ScrollBarImageColor3 = C_ACCENT
+        pageScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+        pageScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        pageScroll.Visible = false
+        pageScroll.Parent = pageHost
 
-        local listLayout = Instance.new("UIListLayout")
-        listLayout.Padding = UDim.new(0, 7)
-        listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-        listLayout.Parent = scroll
+        local layout = Instance.new("UIListLayout")
+        layout.Padding = UDim.new(0, 8)
+        layout.SortOrder = Enum.SortOrder.LayoutOrder
+        layout.Parent = pageScroll
 
-        btn.MouseButton1Click:Connect(function()
-            for _, t in ipairs(tabList) do
-                t.scroll.Visible = false
-                t.btn.BackgroundColor3 = Color3.fromRGB(34, 36, 46)
-                t.btn.TextColor3 = Color3.fromRGB(210, 210, 220)
+        navBtn.MouseButton1Click:Connect(function()
+            for _, p in ipairs(pages) do
+                p.scroll.Visible = false
+                p.btn.BackgroundColor3 = C_CARD
+                p.btn.TextColor3 = C_MUTED
             end
-            scroll.Visible = true
-            btn.BackgroundColor3 = Color3.fromRGB(255, 60, 60)
-            btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            pageScroll.Visible = true
+            navBtn.BackgroundColor3 = C_ACCENT
+            navBtn.TextColor3 = C_TEXT
         end)
 
-        local entry = {btn = btn, scroll = scroll}
-        table.insert(tabList, entry)
+        local item = {btn = navBtn, scroll = pageScroll}
+        table.insert(pages, item)
 
         if idx == 0 then
-            scroll.Visible = true
-            btn.BackgroundColor3 = Color3.fromRGB(255, 60, 60)
-            btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            pageScroll.Visible = true
+            navBtn.BackgroundColor3 = C_ACCENT
+            navBtn.TextColor3 = C_TEXT
         end
 
-        return scroll
+        return pageScroll
     end
 
-    local function makeToggle(parent, labelText, initialVal, onChanged)
+    local function addSectionBanner(parent, titleText, descText)
+        local banner = Instance.new("Frame")
+        banner.Size = UDim2.new(1, -6, 0, 44)
+        banner.BackgroundColor3 = C_SIDE
+        banner.BorderSizePixel = 0
+        banner.Parent = parent
+        Instance.new("UICorner", banner).CornerRadius = UDim.new(0, 8)
+        local st = Instance.new("UIStroke", banner)
+        st.Color = C_ACCENT
+        st.Thickness = 1
+        st.Transparency = 0.55
+
+        local t1 = Instance.new("TextLabel")
+        t1.Size = UDim2.new(1, -14, 0, 18)
+        t1.Position = UDim2.new(0, 10, 0, 4)
+        t1.BackgroundTransparency = 1
+        t1.Text = titleText
+        t1.TextColor3 = C_ACCENT
+        t1.Font = Enum.Font.GothamBold
+        t1.TextSize = 12
+        t1.TextXAlignment = Enum.TextXAlignment.Left
+        t1.Parent = banner
+
+        local t2 = Instance.new("TextLabel")
+        t2.Size = UDim2.new(1, -14, 0, 16)
+        t2.Position = UDim2.new(0, 10, 0, 22)
+        t2.BackgroundTransparency = 1
+        t2.Text = descText
+        t2.TextColor3 = C_MUTED
+        t2.Font = Enum.Font.Gotham
+        t2.TextSize = 10
+        t2.TextXAlignment = Enum.TextXAlignment.Left
+        t2.Parent = banner
+    end
+
+    local function addToggleCard(parent, labelText, initialVal, onChanged)
         local current = initialVal and true or false
-        local row = Instance.new("Frame")
-        row.Size = UDim2.new(1, -8, 0, 34)
-        row.BackgroundColor3 = Color3.fromRGB(29, 31, 40)
-        row.BorderSizePixel = 0
-        row.Parent = parent
-        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+        local card = Instance.new("Frame")
+        card.Size = UDim2.new(1, -6, 0, 36)
+        card.BackgroundColor3 = C_CARD
+        card.BorderSizePixel = 0
+        card.Parent = parent
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
 
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -84, 1, 0)
-        lbl.Position = UDim2.new(0, 10, 0, 0)
+        lbl.Size = UDim2.new(1, -88, 1, 0)
+        lbl.Position = UDim2.new(0, 12, 0, 0)
         lbl.BackgroundTransparency = 1
         lbl.Text = labelText
-        lbl.TextColor3 = Color3.fromRGB(230, 232, 240)
+        lbl.TextColor3 = C_TEXT
         lbl.Font = Enum.Font.Gotham
-        lbl.TextSize = 13
+        lbl.TextSize = 12
         lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.Parent = row
+        lbl.Parent = card
 
-        local pill = Instance.new("TextButton")
-        pill.Size = UDim2.new(0, 68, 0, 22)
-        pill.Position = UDim2.new(1, -74, 0.5, -11)
-        pill.BackgroundColor3 = current and Color3.fromRGB(45, 195, 85) or Color3.fromRGB(75, 78, 92)
-        pill.Text = current and "LIGADO" or "OFF"
-        pill.TextColor3 = Color3.fromRGB(255, 255, 255)
-        pill.Font = Enum.Font.GothamBold
-        pill.TextSize = 11
-        pill.Parent = row
-        Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 5)
+        local sw = Instance.new("TextButton")
+        sw.Size = UDim2.new(0, 70, 0, 24)
+        sw.Position = UDim2.new(1, -78, 0.5, -12)
+        sw.BackgroundColor3 = current and C_ON or C_OFF
+        sw.Text = current and "ON" or "OFF"
+        sw.TextColor3 = C_TEXT
+        sw.Font = Enum.Font.GothamBold
+        sw.TextSize = 11
+        sw.Parent = card
+        Instance.new("UICorner", sw).CornerRadius = UDim.new(0, 6)
 
-        local function paint()
-            pill.BackgroundColor3 = current and Color3.fromRGB(45, 195, 85) or Color3.fromRGB(75, 78, 92)
-            pill.Text = current and "LIGADO" or "OFF"
+        local function refreshVisual()
+            sw.BackgroundColor3 = current and C_ON or C_OFF
+            sw.Text = current and "ON" or "OFF"
         end
 
         local function setVal(newVal, silent)
             current = newVal and true or false
-            paint()
+            refreshVisual()
             if not silent and onChanged then
                 onChanged(current)
             end
         end
 
-        pill.MouseButton1Click:Connect(function()
+        sw.MouseButton1Click:Connect(function()
             setVal(not current, false)
         end)
 
         return {Set = setVal, Get = function() return current end}
     end
 
-    local function makeSlider(parent, labelText, minV, maxV, startV, suffix, decimals, onChanged)
-        local mult = decimals and (10 ^ decimals) or 1
+    local function addSliderCard(parent, labelText, minV, maxV, startV, suffix, onChanged)
         local val = math.clamp(startV, minV, maxV)
+        local card = Instance.new("Frame")
+        card.Size = UDim2.new(1, -6, 0, 46)
+        card.BackgroundColor3 = C_CARD
+        card.BorderSizePixel = 0
+        card.Parent = parent
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
 
-        local box = Instance.new("Frame")
-        box.Size = UDim2.new(1, -8, 0, 44)
-        box.BackgroundColor3 = Color3.fromRGB(29, 31, 40)
-        box.BorderSizePixel = 0
-        box.Parent = parent
-        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+        local topLbl = Instance.new("TextLabel")
+        topLbl.Size = UDim2.new(1, -20, 0, 18)
+        topLbl.Position = UDim2.new(0, 12, 0, 4)
+        topLbl.BackgroundTransparency = 1
+        topLbl.TextColor3 = C_TEXT
+        topLbl.Font = Enum.Font.Gotham
+        topLbl.TextSize = 12
+        topLbl.TextXAlignment = Enum.TextXAlignment.Left
+        topLbl.Parent = card
 
-        local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -16, 0, 18)
-        title.Position = UDim2.new(0, 10, 0, 3)
-        title.BackgroundTransparency = 1
-        title.TextColor3 = Color3.fromRGB(230, 232, 240)
-        title.Font = Enum.Font.Gotham
-        title.TextSize = 12
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = box
-
-        local track = Instance.new("Frame")
-        track.Size = UDim2.new(1, -20, 0, 8)
-        track.Position = UDim2.new(0, 10, 0, 27)
-        track.BackgroundColor3 = Color3.fromRGB(52, 56, 72)
-        track.BorderSizePixel = 0
-        track.Parent = box
-        Instance.new("UICorner", track).CornerRadius = UDim.new(0, 4)
+        local barBg = Instance.new("Frame")
+        barBg.Size = UDim2.new(1, -24, 0, 8)
+        barBg.Position = UDim2.new(0, 12, 0, 28)
+        barBg.BackgroundColor3 = C_OFF
+        barBg.BorderSizePixel = 0
+        barBg.Parent = card
+        Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
 
         local fill = Instance.new("Frame")
         fill.Size = UDim2.new(math.clamp((val - minV) / math.max(maxV - minV, 1e-5), 0, 1), 0, 1, 0)
-        fill.BackgroundColor3 = Color3.fromRGB(255, 65, 65)
+        fill.BackgroundColor3 = C_ACCENT
         fill.BorderSizePixel = 0
-        fill.Parent = track
-        Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 4)
+        fill.Parent = barBg
+        Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 
-        local function renderText()
-            local fmt = decimals and ("%." .. tostring(decimals) .. "f") or "%.0f"
-            title.Text = string.format("%s: " .. fmt .. " %s", labelText, val, suffix or "")
+        local function renderLabel()
+            topLbl.Text = string.format("%s: %.0f %s", labelText, val, suffix or "")
         end
-        renderText()
+        renderLabel()
 
         local dragging = false
-        local function applyInput(inp)
-            local ratio = math.clamp((inp.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
-            local raw = minV + (maxV - minV) * ratio
-            val = math.clamp(math.floor(raw * mult + 0.5) / mult, minV, maxV)
+        local function applyDrag(inp)
+            local ratio = math.clamp((inp.Position.X - barBg.AbsolutePosition.X) / math.max(barBg.AbsoluteSize.X, 1), 0, 1)
+            val = math.floor(minV + (maxV - minV) * ratio + 0.5)
             fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 1e-5), 0, 1, 0)
-            renderText()
+            renderLabel()
             if onChanged then onChanged(val) end
         end
 
-        track.InputBegan:Connect(function(inp)
+        barBg.InputBegan:Connect(function(inp)
             if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
                 dragging = true
-                applyInput(inp)
+                applyDrag(inp)
             end
         end)
-
         UserInputService.InputEnded:Connect(function(inp)
             if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
                 dragging = false
             end
         end)
-
         UserInputService.InputChanged:Connect(function(inp)
             if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-                applyInput(inp)
+                applyDrag(inp)
             end
         end)
 
@@ -1478,133 +1402,86 @@ local function buildInterface()
             Set = function(newVal, silent)
                 val = math.clamp(newVal, minV, maxV)
                 fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 1e-5), 0, 1, 0)
-                renderText()
+                renderLabel()
                 if not silent and onChanged then onChanged(val) end
             end
         }
     end
 
-    local function makeActionBtn(parent, btnText, onClick)
+    local function addActionCard(parent, btnText, onClick)
         local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, -8, 0, 34)
-        b.BackgroundColor3 = Color3.fromRGB(44, 48, 62)
+        b.Size = UDim2.new(1, -6, 0, 36)
+        b.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
         b.Text = btnText
-        b.TextColor3 = Color3.fromRGB(255, 255, 255)
+        b.TextColor3 = C_TEXT
         b.Font = Enum.Font.GothamBold
-        b.TextSize = 13
+        b.TextSize = 12
         b.Parent = parent
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+        local st = Instance.new("UIStroke", b)
+        st.Color = C_ACCENT
+        st.Thickness = 1
+        st.Transparency = 0.65
         b.MouseButton1Click:Connect(onClick)
         return b
     end
 
-    -- Abas
-    local tabHitbox = addTab("BF & Head")
-    local tabBall = addTab("Bola & Chute")
-    local tabVisual = addTab("Visual & TPS")
-    local tabSpec = addTab("Espectar")
+    -- Páginas solicitadas (incluindo "Goleiros")
+    local pageHitbox = createPage("Hitbox")
+    local pageBall = createPage("Bola & Chute")
+    local pageGK = createPage("Goleiros")
+    local pageVisual = createPage("Visual & TPS")
+    local pageSpec = createPage("Espectar")
 
-    -- Aba 1: BF & Head
-    local tBf = makeToggle(tabHitbox, "BF (Bigfoot) Hitbox", CFG.bfEnabled, function(v)
+    -- PÁGINA 1: Hitbox (alcance por proximidade, sem alterar Size das partes)
+    addSectionBanner(pageHitbox, "HITBOX POR ALCANCE (ANTI-KICK)", "Nao altera o tamanho fisico das partes do corpo.")
+    local tBf = addToggleCard(pageHitbox, "BF Alcance (Pes)", CFG.bfEnabled, function(v)
         CFG.bfEnabled = v
-        refreshCharacter(false)
-        applyBigfootHitbox()
-        scanBalls(true)
+        if v then scanBalls(true) end
     end)
-
-    local tHead = makeToggle(tabHitbox, "Head Hitbox", CFG.headEnabled, function(v)
+    local tHead = addToggleCard(pageHitbox, "Head Alcance (Cabeca)", CFG.headEnabled, function(v)
         CFG.headEnabled = v
-        refreshCharacter(false)
-        applyHeadHitbox()
-        scanBalls(true)
+        if v then scanBalls(true) end
     end)
-
-    local tTouch = makeToggle(tabHitbox, "Reach Touch (Auto Toque)", CFG.touchEnabled, function(v)
+    local tTouch = addToggleCard(pageHitbox, "Reach Touch (Auto Toque)", CFG.touchEnabled, function(v)
         CFG.touchEnabled = v
         if v then scanBalls(true) end
     end)
-
-    local sBfScale = makeSlider(tabHitbox, "Tamanho BF", 2, 16, CFG.bfScale, "studs", 1, function(v)
-        CFG.bfScale = v
-        if CFG.bfEnabled then applyBigfootHitbox() end
-    end)
-
-    local sHeadScale = makeSlider(tabHitbox, "Tamanho Head", 2, 16, CFG.headScale, "studs", 1, function(v)
-        CFG.headScale = v
-        if CFG.headEnabled then applyHeadHitbox() end
-    end)
-
-    local sBfReach = makeSlider(tabHitbox, "Alcance BF", 2, 50, CFG.bfReach, "studs", 0, function(v)
+    local sBfReach = addSliderCard(pageHitbox, "Alcance BF", 2, 45, CFG.bfReach, "studs", function(v)
         CFG.bfReach = v
     end)
-
-    local sHeadReach = makeSlider(tabHitbox, "Alcance Head", 2, 50, CFG.headReach, "studs", 0, function(v)
+    local sHeadReach = addSliderCard(pageHitbox, "Alcance Head", 2, 45, CFG.headReach, "studs", function(v)
         CFG.headReach = v
     end)
-
-    local sReach = makeSlider(tabHitbox, "Reach Geral", 1, 50, CFG.reach, "studs", 0, function(v)
+    local sReach = addSliderCard(pageHitbox, "Reach Geral", 1, 45, CFG.reach, "studs", function(v)
         CFG.reach = v
         updateReachSphere()
     end)
 
-    -- Aba 2: Bola & Chute (Inclui AutoCatch e AutoDive)
-    local tAutoCatch = makeToggle(tabBall, "AutoCatch", CFG.autoCatchEnabled, function(v)
-        CFG.autoCatchEnabled = v
-        if v then scanBalls(true) else clearBallForces("ZUNO_Catch") end
-    end)
-
-    local sCatchReach = makeSlider(tabBall, "Alcance AutoCatch", 4, 60, CFG.catchReach, "studs", 0, function(v)
-        CFG.catchReach = v
-    end)
-
-    local sCatchPower = makeSlider(tabBall, "Forca AutoCatch", 1, 10, CFG.catchPower, "lvl", 0, function(v)
-        CFG.catchPower = v
-    end)
-
-    local tAutoDive = makeToggle(tabBall, "AutoDive", CFG.autoDiveEnabled, function(v)
-        CFG.autoDiveEnabled = v
-        if v then scanBalls(true) end
-    end)
-
-    local sDiveReach = makeSlider(tabBall, "Alcance AutoDive", 6, 65, CFG.diveReach, "studs", 0, function(v)
-        CFG.diveReach = v
-    end)
-
-    local sDiveSpeed = makeSlider(tabBall, "Velocidade AutoDive", 20, 130, CFG.diveSpeed, "spd", 0, function(v)
-        CFG.diveSpeed = v
-    end)
-
-    local tAutoBall = makeToggle(tabBall, "AutoBall (Magnetismo)", CFG.autoBallEnabled, function(v)
+    -- PÁGINA 2: Bola & Chute (sem AutoCatch / AutoDive)
+    addSectionBanner(pageBall, "CONTROLE DE BOLA & CHUTE", "AutoBall, Super Chute, Seguir e TP.")
+    local tAutoBall = addToggleCard(pageBall, "AutoBall (Magnetismo)", CFG.autoBallEnabled, function(v)
         CFG.autoBallEnabled = v
-        if v then
-            scanBalls(true)
-        else
-            clearBallForces("CLB_Mag")
-        end
+        if v then scanBalls(true) else clearBallForces("CLB_Mag") end
     end)
-
-    local sMag = makeSlider(tabBall, "Forca AutoBall", 10, 200, CFG.magneticStrength, "pwr", 0, function(v)
+    local sMag = addSliderCard(pageBall, "Forca AutoBall", 10, 180, CFG.magneticStrength, "pwr", function(v)
         CFG.magneticStrength = v
     end)
-
-    local tKick = makeToggle(tabBall, "Super Chute", CFG.kickEnabled, function(v)
+    local tKick = addToggleCard(pageBall, "Super Chute", CFG.kickEnabled, function(v)
         CFG.kickEnabled = v
     end)
-
-    local sKick = makeSlider(tabBall, "Forca do Chute", 1, 10, CFG.kickPower, "lvl", 0, function(v)
+    local sKick = addSliderCard(pageBall, "Forca do Chute", 1, 10, CFG.kickPower, "lvl", function(v)
         CFG.kickPower = v
     end)
-
-    local tFollow = makeToggle(tabBall, "Auto Seguir Bola", CFG.autoFollowEnabled, function(v)
+    local tFollow = addToggleCard(pageBall, "Auto Seguir Bola", CFG.autoFollowEnabled, function(v)
         setAutoFollow(v)
     end)
     State.uiReferences.followToggle = tFollow
 
-    local tTpBall = makeToggle(tabBall, "TP Bola Automatico", CFG.tpBallEnabled, function(v)
+    local tTpBall = addToggleCard(pageBall, "TP Bola Automatico", CFG.tpBallEnabled, function(v)
         CFG.tpBallEnabled = v
     end)
-
-    local tCtrlBall = makeToggle(tabBall, "Controlar Bola (WASD/E/Q)", CFG.controlBallEnabled, function(v)
+    local tCtrlBall = addToggleCard(pageBall, "Controlar Bola (WASD/E/Q)", CFG.controlBallEnabled, function(v)
         CFG.controlBallEnabled = v
         if v then
             State.controlTargetBall = getClosestBall()
@@ -1613,16 +1490,90 @@ local function buildInterface()
             State.controlTargetBall = nil
         end
     end)
-
-    makeActionBtn(tabBall, "Teleportar para Bola Agora", function()
+    addActionCard(pageBall, "Teleportar para Bola Agora", function()
         teleportToClosestBall()
     end)
 
-    makeActionBtn(tabBall, "Resetar Tudo", function()
+    -- PÁGINA 3: Goleiros (AutoCatch e AutoDive aqui)
+    addSectionBanner(pageGK, "PAGINA GOLEIROS", "AutoCatch e AutoDive para defesa e interceptacao.")
+    local tAutoCatch = addToggleCard(pageGK, "AutoCatch", CFG.autoCatchEnabled, function(v)
+        CFG.autoCatchEnabled = v
+        if v then scanBalls(true) else clearBallForces("ZUNO_Catch") end
+    end)
+    local sCatchReach = addSliderCard(pageGK, "Alcance AutoCatch", 4, 55, CFG.catchReach, "studs", function(v)
+        CFG.catchReach = v
+    end)
+    local sCatchPower = addSliderCard(pageGK, "Forca AutoCatch", 1, 10, CFG.catchPower, "lvl", function(v)
+        CFG.catchPower = v
+    end)
+    local tAutoDive = addToggleCard(pageGK, "AutoDive", CFG.autoDiveEnabled, function(v)
+        CFG.autoDiveEnabled = v
+        if v then scanBalls(true) end
+    end)
+    local sDiveReach = addSliderCard(pageGK, "Alcance AutoDive", 6, 60, CFG.diveReach, "studs", function(v)
+        CFG.diveReach = v
+    end)
+    local sDiveSpeed = addSliderCard(pageGK, "Velocidade AutoDive", 20, 110, CFG.diveSpeed, "spd", function(v)
+        CFG.diveSpeed = v
+    end)
+    local sDiveUp = addSliderCard(pageGK, "Impulso Vertical Dive", 5, 45, CFG.diveUpForce, "up", function(v)
+        CFG.diveUpForce = v
+    end)
+
+    -- PÁGINA 4: Visual & TPS
+    addSectionBanner(pageVisual, "VISUAL, CAMERA & TPS", "Esfera, ESP, Alerta TPS, Spin, Skill e RGB.")
+    addToggleCard(pageVisual, "Mostrar Esfera Reach", CFG.sphereEnabled, function(v)
+        CFG.sphereEnabled = v
+        updateReachSphere()
+    end)
+    addToggleCard(pageVisual, "ESP de Bolas", CFG.espEnabled, function(v)
+        CFG.espEnabled = v
+        if v then scanBalls(true) else clearAllESP() end
+    end)
+    addToggleCard(pageVisual, "ESP Apenas Treino", CFG.espTrainingOnly, function(v)
+        CFG.espTrainingOnly = v
+    end)
+    addToggleCard(pageVisual, "Alerta TPS", CFG.tpsAlertEnabled, function(v)
+        CFG.tpsAlertEnabled = v
+        if not v and State.tpsGui then State.tpsGui.Visible = false end
+    end)
+    addToggleCard(pageVisual, "Spin Mode", CFG.spinEnabled, function(v)
+        CFG.spinEnabled = v
+        State.spinAngle = 0
+    end)
+    addSliderCard(pageVisual, "Velocidade Spin", 1, 10, CFG.spinSpeed, "x", function(v)
+        CFG.spinSpeed = v
+    end)
+    addToggleCard(pageVisual, "Skill Mode", CFG.skillModeEnabled, function(v)
+        CFG.skillModeEnabled = v
+        State.skillPhase = 0
+        State.skillTimer = 0
+    end)
+    addSliderCard(pageVisual, "Velocidade Skill", 1, 10, CFG.skillSpeed, "x", function(v)
+        CFG.skillSpeed = v
+    end)
+    addToggleCard(pageVisual, "RGB Player", CFG.rgbEnabled, function(v)
+        CFG.rgbEnabled = v
+        if v then startRGB() else stopRGB() end
+    end)
+    addToggleCard(pageVisual, "FOV Customizado", CFG.fovEnabled, function(v)
+        CFG.fovEnabled = v
+        applyFOV()
+    end)
+    addSliderCard(pageVisual, "Valor FOV", 40, 120, CFG.fovValue, "deg", function(v)
+        CFG.fovValue = v
+        if CFG.fovEnabled then applyFOV() end
+    end)
+    addToggleCard(pageVisual, "Botao Flutuante Seguir", CFG.showFloatingBallBtn, function(v)
+        CFG.showFloatingBallBtn = v
+        if State.uiReferences.floatBtn then
+            State.uiReferences.floatBtn.Visible = v
+        end
+    end)
+    addActionCard(pageVisual, "Resetar Configuracoes", function()
         for k, v in pairs(DEFAULT_CFG) do
             CFG[k] = v
         end
-        restorePartsMatching(nil)
         clearBallForces(nil)
         stopRGB()
         applyFOV()
@@ -1631,17 +1582,9 @@ local function buildInterface()
         tBf:Set(CFG.bfEnabled, true)
         tHead:Set(CFG.headEnabled, true)
         tTouch:Set(CFG.touchEnabled, true)
-        sBfScale:Set(CFG.bfScale, true)
-        sHeadScale:Set(CFG.headScale, true)
         sBfReach:Set(CFG.bfReach, true)
         sHeadReach:Set(CFG.headReach, true)
         sReach:Set(CFG.reach, true)
-        tAutoCatch:Set(CFG.autoCatchEnabled, true)
-        sCatchReach:Set(CFG.catchReach, true)
-        sCatchPower:Set(CFG.catchPower, true)
-        tAutoDive:Set(CFG.autoDiveEnabled, true)
-        sDiveReach:Set(CFG.diveReach, true)
-        sDiveSpeed:Set(CFG.diveSpeed, true)
         tAutoBall:Set(CFG.autoBallEnabled, true)
         sMag:Set(CFG.magneticStrength, true)
         tKick:Set(CFG.kickEnabled, true)
@@ -1649,78 +1592,24 @@ local function buildInterface()
         tFollow:Set(CFG.autoFollowEnabled, true)
         tTpBall:Set(CFG.tpBallEnabled, true)
         tCtrlBall:Set(CFG.controlBallEnabled, true)
-        safeNotify("ZUNO HUB", "Configuracoes resetadas.", 2)
+        tAutoCatch:Set(CFG.autoCatchEnabled, true)
+        sCatchReach:Set(CFG.catchReach, true)
+        sCatchPower:Set(CFG.catchPower, true)
+        tAutoDive:Set(CFG.autoDiveEnabled, true)
+        sDiveReach:Set(CFG.diveReach, true)
+        sDiveSpeed:Set(CFG.diveSpeed, true)
+        sDiveUp:Set(CFG.diveUpForce, true)
+        notify("ZUNO HUB", "Configuracoes resetadas.", 2)
     end)
 
-    -- Aba 3: Visual & TPS
-    makeToggle(tabVisual, "Mostrar Esfera Reach", CFG.sphereEnabled, function(v)
-        CFG.sphereEnabled = v
-        updateReachSphere()
-    end)
-
-    makeToggle(tabVisual, "ESP de Bolas", CFG.espEnabled, function(v)
-        CFG.espEnabled = v
-        if v then scanBalls(true) else clearAllESP() end
-    end)
-
-    makeToggle(tabVisual, "ESP Apenas Treino", CFG.espTrainingOnly, function(v)
-        CFG.espTrainingOnly = v
-    end)
-
-    makeToggle(tabVisual, "Alerta TPS", CFG.tpsAlertEnabled, function(v)
-        CFG.tpsAlertEnabled = v
-        if not v and State.tpsGui then
-            State.tpsGui.Visible = false
-        end
-    end)
-
-    makeToggle(tabVisual, "Spin Mode", CFG.spinEnabled, function(v)
-        CFG.spinEnabled = v
-        State.spinAngle = 0
-    end)
-
-    makeSlider(tabVisual, "Velocidade Spin", 1, 10, CFG.spinSpeed, "x", 0, function(v)
-        CFG.spinSpeed = v
-    end)
-
-    makeToggle(tabVisual, "Skill Mode", CFG.skillModeEnabled, function(v)
-        CFG.skillModeEnabled = v
-        State.skillPhase = 0
-        State.skillTimer = 0
-    end)
-
-    makeSlider(tabVisual, "Velocidade Skill", 1, 10, CFG.skillSpeed, "x", 0, function(v)
-        CFG.skillSpeed = v
-    end)
-
-    makeToggle(tabVisual, "RGB Player", CFG.rgbEnabled, function(v)
-        CFG.rgbEnabled = v
-        if v then startRGB() else stopRGB() end
-    end)
-
-    makeToggle(tabVisual, "FOV Customizado", CFG.fovEnabled, function(v)
-        CFG.fovEnabled = v
-        applyFOV()
-    end)
-
-    makeSlider(tabVisual, "Valor FOV", 40, 120, CFG.fovValue, "deg", 0, function(v)
-        CFG.fovValue = v
-        if CFG.fovEnabled then applyFOV() end
-    end)
-
-    makeToggle(tabVisual, "Botao Flutuante Seguir", CFG.showFloatingBallBtn, function(v)
-        CFG.showFloatingBallBtn = v
-        if State.uiReferences.floatBtn then
-            State.uiReferences.floatBtn.Visible = v
-        end
-    end)
-
-    -- Aba 4: Espectar
+    -- PÁGINA 5: Espectar
+    addSectionBanner(pageSpec, "ESPECTAR JOGADORES", "Acompanhe a camera de outro jogador.")
     local specBox = Instance.new("Frame")
-    specBox.Size = UDim2.new(1, -8, 0, 190)
-    specBox.BackgroundColor3 = Color3.fromRGB(26, 28, 36)
-    specBox.Parent = tabSpec
-    Instance.new("UICorner", specBox).CornerRadius = UDim.new(0, 6)
+    specBox.Size = UDim2.new(1, -6, 0, 190)
+    specBox.BackgroundColor3 = C_CARD
+    specBox.BorderSizePixel = 0
+    specBox.Parent = pageSpec
+    Instance.new("UICorner", specBox).CornerRadius = UDim.new(0, 8)
 
     local specScroll = Instance.new("ScrollingFrame")
     specScroll.Size = UDim2.new(1, -8, 1, -8)
@@ -1743,13 +1632,13 @@ local function buildInterface()
             if plr ~= LocalPlayer then
                 local pBtn = Instance.new("TextButton")
                 pBtn.Size = UDim2.new(1, -6, 0, 28)
-                pBtn.BackgroundColor3 = Color3.fromRGB(40, 43, 56)
+                pBtn.BackgroundColor3 = C_SIDE
                 pBtn.Text = plr.Name
-                pBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+                pBtn.TextColor3 = C_TEXT
                 pBtn.Font = Enum.Font.Gotham
                 pBtn.TextSize = 12
                 pBtn.Parent = specScroll
-                Instance.new("UICorner", pBtn).CornerRadius = UDim.new(0, 4)
+                Instance.new("UICorner", pBtn).CornerRadius = UDim.new(0, 6)
                 pBtn.MouseButton1Click:Connect(function()
                     spectatePlayer(plr)
                 end)
@@ -1757,24 +1646,24 @@ local function buildInterface()
         end
     end
 
-    makeActionBtn(tabSpec, "Atualizar Jogadores", rebuildPlayerList)
-    makeActionBtn(tabSpec, "Parar de Espectar", stopSpectate)
+    addActionCard(pageSpec, "Atualizar Jogadores", rebuildPlayerList)
+    addActionCard(pageSpec, "Parar de Espectar", stopSpectate)
     rebuildPlayerList()
 
-    -- Bolha de abrir/fechar GUI
+    -- Bolha de abrir/fechar menu
     local bubble = Instance.new("TextButton")
     bubble.Name = "ZUNO_Bubble"
-    bubble.Size = UDim2.new(0, 50, 0, 50)
+    bubble.Size = UDim2.new(0, 52, 0, 52)
     bubble.Position = UDim2.new(0.04, 0, 0.22, 0)
-    bubble.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-    bubble.Text = "ZUNO\nV3.1"
-    bubble.TextColor3 = Color3.fromRGB(255, 255, 255)
+    bubble.BackgroundColor3 = C_SIDE
+    bubble.Text = "ZUNO\nV3.2"
+    bubble.TextColor3 = C_TEXT
     bubble.Font = Enum.Font.GothamBold
     bubble.TextSize = 11
     bubble.Parent = screenGui
     Instance.new("UICorner", bubble).CornerRadius = UDim.new(1, 0)
     local bStroke = Instance.new("UIStroke", bubble)
-    bStroke.Color = Color3.fromRGB(255, 60, 60)
+    bStroke.Color = C_ACCENT
     bStroke.Thickness = 2
 
     local draggingB, dragStartB, startPosB, downTimeB = false, nil, nil, 0
@@ -1803,7 +1692,7 @@ local function buildInterface()
 
     -- Botão flutuante SEGUIR
     local floatGui = Instance.new("ScreenGui")
-    floatGui.Name = "ZUNO_HUB_V3_FLOAT"
+    floatGui.Name = "ZUNO_HUB_V32_FLOAT"
     floatGui.ResetOnSpawn = false
     pcall(function() floatGui.Parent = parentGui end)
 
@@ -1811,16 +1700,16 @@ local function buildInterface()
     floatBtn.Name = "FollowFloat"
     floatBtn.Size = UDim2.new(0, 148, 0, 40)
     floatBtn.Position = UDim2.new(0.84, 0, 0.22, 0)
-    floatBtn.BackgroundColor3 = Color3.fromRGB(12, 13, 18)
+    floatBtn.BackgroundColor3 = C_SIDE
     floatBtn.Text = "SEGUIR: OFF"
-    floatBtn.TextColor3 = Color3.fromRGB(255, 75, 75)
+    floatBtn.TextColor3 = Color3.fromRGB(255, 90, 90)
     floatBtn.TextScaled = true
     floatBtn.Font = Enum.Font.GothamBold
     floatBtn.Visible = CFG.showFloatingBallBtn
     floatBtn.Parent = floatGui
     Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(0, 8)
     local fStroke = Instance.new("UIStroke", floatBtn)
-    fStroke.Color = Color3.fromRGB(255, 60, 60)
+    fStroke.Color = Color3.fromRGB(255, 90, 90)
     fStroke.Thickness = 1.5
 
     State.uiReferences.floatBtn = floatBtn
@@ -1852,7 +1741,6 @@ local function buildInterface()
         end
     end)
 
-    -- Atalhos de teclado
     UserInputService.InputBegan:Connect(function(inp, gpe)
         if gpe then return end
         if inp.KeyCode == CFG.keyToggleGui then
@@ -1864,16 +1752,16 @@ local function buildInterface()
 end
 
 -- ============================================================================
--- 9. INICIALIZAÇÃO E LOOPS PRINCIPAIS
+-- 8. INICIALIZAÇÃO E LOOPS
 -- ============================================================================
-refreshCharacter(false)
+refreshCharacter()
 buildInterface()
 updateReachSphere()
 scanBalls(true)
 
 LocalPlayer.CharacterAdded:Connect(function()
     task.wait(0.4)
-    refreshCharacter(true)
+    refreshCharacter()
     if CFG.rgbEnabled then
         startRGB()
     end
@@ -1918,12 +1806,6 @@ task.spawn(function()
         task.wait(CFG.scanCooldown)
         pcall(function()
             scanBalls(false)
-            if CFG.bfEnabled then
-                applyBigfootHitbox()
-            end
-            if CFG.headEnabled then
-                applyHeadHitbox()
-            end
             if not CFG.autoBallEnabled then
                 clearBallForces("CLB_Mag")
             end
@@ -1934,4 +1816,4 @@ task.spawn(function()
     end
 end)
 
-safeNotify("ZUNO HUB V3.1", "AutoCatch e AutoDive ativos na aba Bola & Chute.", 3)
+notify("ZUNO HUB V3.2", "Menu novo carregado com aba Goleiros.", 3)
