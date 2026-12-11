@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.3 (BF/Reach Limpos + Auto Seguir Estavel + UI Corrigida)
+    ZUNO HUB - V3.4 (BF na Conducao + Comandos Pegando a Bola)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -40,10 +40,10 @@ end
 -- 2. CONFIGURACOES
 -- ============================================================================
 local CFG = {
-    -- Hitbox (BF e Reach por proximidade, sem alterar Size e sem mexer em Humanoid)
-    reach = 14,
-    bfReach = 12,
-    headReach = 11,
+    -- Hitbox (BF na conducao, Head e Reach)
+    reach = 15,
+    bfReach = 13,
+    headReach = 12,
     bfEnabled = false,
     headEnabled = false,
     touchEnabled = false,
@@ -51,25 +51,25 @@ local CFG = {
 
     -- Bola & Chute
     kickEnabled = false,
-    kickPower = 5,
-    superKickMult = 1.2,
+    kickPower = 6,
+    superKickMult = 1.25,
     autoBallEnabled = false,
-    magneticStrength = 48,
+    magneticStrength = 60,
     autoFollowEnabled = false,
     followStopDist = 3.5,
     tpBallEnabled = false,
     controlBallEnabled = false,
-    controlSpeed = 42,
+    controlSpeed = 45,
     trainingMode = false,
 
     -- Goleiros
     autoCatchEnabled = false,
-    catchReach = 15,
-    catchPower = 5,
+    catchReach = 18,
+    catchPower = 6,
     autoDiveEnabled = false,
-    diveReach = 18,
-    diveSpeed = 42,
-    diveUpForce = 14,
+    diveReach = 22,
+    diveSpeed = 48,
+    diveUpForce = 16,
 
     -- Visual & TPS
     espEnabled = false,
@@ -87,11 +87,11 @@ local CFG = {
 
     -- Timings & Teclas
     scanCooldown = 0.25,
-    kickCooldown = 0.30,
-    stepCooldown = 0.08,
-    followCooldown = 0.16,
-    catchCooldown = 0.18,
-    diveCooldown = 0.60,
+    kickCooldown = 0.25,
+    stepCooldown = 0.07,
+    followCooldown = 0.15,
+    catchCooldown = 0.14,
+    diveCooldown = 0.50,
     keyToggleGui = Enum.KeyCode.RightControl,
     keyToggleFollow = Enum.KeyCode.RightBracket
 }
@@ -288,8 +288,46 @@ local function getMoveDirection()
 end
 
 -- ============================================================================
--- 5. REACH, BF, HEAD, CHUTE, AUTOCATCH E AUTODIVE
+-- 5. CONTROLE DE FORCAS, BF NA CONDUCAO E COMANDOS PEGANDO A BOLA
 -- ============================================================================
+local function clearBallForcesExcept(ball, keepName)
+    if not ball or not ball.Parent then return end
+    pcall(function()
+        for _, child in ipairs(ball:GetChildren()) do
+            if child:IsA("BodyVelocity") and child.Name ~= keepName then
+                child:Destroy()
+            end
+        end
+    end)
+end
+
+local function applyBallForce(ball, forceName, vel, maxForceVec, duration)
+    if not ball or not ball.Parent or ball.Anchored then return end
+    clearBallForcesExcept(ball, forceName)
+    pcall(function()
+        local bv = ball:FindFirstChild(forceName)
+        if not bv then
+            bv = Instance.new("BodyVelocity")
+            bv.Name = forceName
+            bv.P = 1100
+            bv.Parent = ball
+        end
+        bv.MaxForce = maxForceVec or Vector3.new(65000, 65000, 65000)
+        bv.Velocity = vel
+        ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity:Lerp(vel, 0.6)
+
+        if duration then
+            task.delay(duration, function()
+                pcall(function()
+                    if bv and bv.Parent then
+                        bv:Destroy()
+                    end
+                end)
+            end)
+        end
+    end)
+end
+
 local function triggerTouchOnPart(ball, part)
     if not firetouchinterest or not ball or not part then return end
     pcall(function()
@@ -298,31 +336,7 @@ local function triggerTouchOnPart(ball, part)
     end)
 end
 
-local function pushBallVelocity(ball, vel, duration)
-    if not ball or not ball.Parent or ball.Anchored then return end
-    pcall(function()
-        local bv = ball:FindFirstChild("ZUNO_Force")
-        if not bv then
-            bv = Instance.new("BodyVelocity")
-            bv.Name = "ZUNO_Force"
-            bv.MaxForce = Vector3.new(55000, 55000, 55000)
-            bv.P = 950
-            bv.Parent = ball
-        end
-        bv.MaxForce = Vector3.new(55000, 55000, 55000)
-        bv.Velocity = vel
-        ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity:Lerp(vel, 0.55)
-
-        task.delay(duration or 0.11, function()
-            pcall(function()
-                if bv and bv.Parent then
-                    bv:Destroy()
-                end
-            end)
-        end)
-    end)
-end
-
+-- Super Chute: puxa/pega a bola no alcance e chuta forte na direcao do movimento/mira
 local function executeSuperKick(ball, maxDist)
     if not CFG.kickEnabled or CFG.kickPower <= 0 then return false end
     local now = tick()
@@ -334,22 +348,29 @@ local function executeSuperKick(ball, maxDist)
 
     local toBall = ball.Position - State.hrp.Position
     local dist = toBall.Magnitude
-    if dist > (maxDist or (CFG.reach + 2)) then
+    if dist > (maxDist or (CFG.reach + 6)) then
         return false
     end
 
+    local parts = getCharacterParts()
+    for _, part in ipairs(parts) do
+        if part and part.Parent then
+            triggerTouchOnPart(ball, part)
+        end
+    end
+
+    State.lastKick = now
     local aimDir = getMoveDirection()
     local dirNorm = dist > 0.01 and toBall.Unit or aimDir
 
-    State.lastKick = now
     local mult = (CFG.kickPower / 10) * CFG.superKickMult
-    local horizSpeed = math.clamp(32 + (CFG.kickPower * 10) * mult, 32, 130)
-    local upSpeed = math.clamp(5 + (CFG.kickPower * 2.4) * mult, 5, 32)
+    local horizSpeed = math.clamp(38 + (CFG.kickPower * 12) * mult, 38, 150)
+    local upSpeed = math.clamp(6 + (CFG.kickPower * 2.8) * mult, 6, 36)
 
     local blend = Vector3.new(
-        aimDir.X * 0.7 + dirNorm.X * 0.3,
+        aimDir.X * 0.72 + dirNorm.X * 0.28,
         0,
-        aimDir.Z * 0.7 + dirNorm.Z * 0.3
+        aimDir.Z * 0.72 + dirNorm.Z * 0.28
     )
     if blend.Magnitude < 0.01 then
         blend = Vector3.new(State.hrp.CFrame.LookVector.X, 0, State.hrp.CFrame.LookVector.Z)
@@ -359,11 +380,11 @@ local function executeSuperKick(ball, maxDist)
     end
     blend = blend.Unit
 
-    pushBallVelocity(ball, Vector3.new(blend.X * horizSpeed, upSpeed, blend.Z * horizSpeed), 0.13)
+    applyBallForce(ball, "ZUNO_Kick", Vector3.new(blend.X * horizSpeed, upSpeed, blend.Z * horizSpeed), Vector3.new(75000, 75000, 75000), 0.15)
     return true
 end
 
--- Reach puro: detecta bola no alcance e aplica toque/toque leve (sem forcar chute nem mexer em Humanoid)
+-- Reach: pega a bola no alcance, dispara toque e conduz/empurra leve
 local function stepReachTouch()
     if not CFG.touchEnabled then return end
     if not State.hrp or not State.hrp.Parent then
@@ -396,22 +417,19 @@ local function stepReachTouch()
 
                 if CFG.kickEnabled then
                     executeSuperKick(ball, CFG.reach + 2)
-                elseif (tick() - State.lastReachStep >= CFG.stepCooldown) then
+                elseif not CFG.autoCatchEnabled and not CFG.autoBallEnabled and (tick() - State.lastReachStep >= CFG.stepCooldown) then
                     State.lastReachStep = tick()
-                    local toBall = ball.Position - State.hrp.Position
-                    local dir = toBall.Magnitude > 0.01 and toBall.Unit or moveDir
-                    local gentleDir = Vector3.new(dir.X * 0.4 + moveDir.X * 0.6, 0.10, dir.Z * 0.4 + moveDir.Z * 0.6)
-                    if gentleDir.Magnitude > 0.01 then
-                        gentleDir = gentleDir.Unit
-                        pushBallVelocity(ball, Vector3.new(gentleDir.X * 22, 3, gentleDir.Z * 22), 0.08)
-                    end
+                    local goalPos = State.hrp.Position + (moveDir * 3.5)
+                    local toGoal = goalPos - ball.Position
+                    local vel = (toGoal.Magnitude > 0.1) and (toGoal.Unit * 28 + Vector3.new(0, 2, 0)) or (moveDir * 24)
+                    applyBallForce(ball, "ZUNO_Reach", vel, Vector3.new(60000, 45000, 60000), 0.10)
                 end
             end
         end
     end
 end
 
--- BF limpo: alcance pelos pes sem alterar Size e sem mexer em Humanoid
+-- BF na conducao: mantido como voce quer (a bola vai na frente na conducao)
 local function stepBigfoot()
     if not CFG.bfEnabled then return end
     if not State.hrp or not State.hrp.Parent then
@@ -445,15 +463,15 @@ local function stepBigfoot()
             if hitFoot or minDist <= radius then
                 if CFG.kickEnabled then
                     executeSuperKick(ball, radius + 2)
-                elseif (tick() - State.lastBfStep >= CFG.stepCooldown) then
+                elseif not CFG.autoCatchEnabled and (tick() - State.lastBfStep >= CFG.stepCooldown) then
                     State.lastBfStep = tick()
                     local originPos = hitFoot and hitFoot.Position or State.hrp.Position
                     local toBall = ball.Position - originPos
                     local dir = toBall.Magnitude > 0.01 and toBall.Unit or moveDir
-                    local kickDir = Vector3.new(dir.X * 0.35 + moveDir.X * 0.65, 0.14, dir.Z * 0.35 + moveDir.Z * 0.65)
+                    local kickDir = Vector3.new(dir.X * 0.3 + moveDir.X * 0.7, 0.14, dir.Z * 0.3 + moveDir.Z * 0.7)
                     if kickDir.Magnitude > 0.01 then
                         kickDir = kickDir.Unit
-                        pushBallVelocity(ball, Vector3.new(kickDir.X * 28, 4, kickDir.Z * 28), 0.09)
+                        applyBallForce(ball, "ZUNO_BF", Vector3.new(kickDir.X * 32, 4, kickDir.Z * 32), Vector3.new(60000, 45000, 60000), 0.10)
                     end
                 end
             end
@@ -461,7 +479,7 @@ local function stepBigfoot()
     end
 end
 
--- Head limpo: alcance pela cabeca sem alterar Size e sem mexer em Humanoid
+-- Head: pega bola no alcance da cabeca
 local function stepHead()
     if not CFG.headEnabled then return end
     if not State.hrp or not State.hrp.Parent then
@@ -484,14 +502,14 @@ local function stepHead()
 
                 if CFG.kickEnabled then
                     executeSuperKick(ball, radius + 2)
-                elseif (tick() - State.lastHeadStep >= CFG.stepCooldown) then
+                elseif not CFG.autoCatchEnabled and (tick() - State.lastHeadStep >= CFG.stepCooldown) then
                     State.lastHeadStep = tick()
                     local toBall = ball.Position - head.Position
                     local dir = toBall.Magnitude > 0.01 and toBall.Unit or moveDir
                     local headerDir = Vector3.new(dir.X * 0.4 + moveDir.X * 0.6, 0.24, dir.Z * 0.4 + moveDir.Z * 0.6)
                     if headerDir.Magnitude > 0.01 then
                         headerDir = headerDir.Unit
-                        pushBallVelocity(ball, Vector3.new(headerDir.X * 26, 7, headerDir.Z * 26), 0.10)
+                        applyBallForce(ball, "ZUNO_Head", Vector3.new(headerDir.X * 28, 7, headerDir.Z * 28), Vector3.new(60000, 50000, 60000), 0.10)
                     end
                 end
             end
@@ -499,6 +517,7 @@ local function stepHead()
     end
 end
 
+-- AutoBall: puxa a bola para perto do jogador e dispara toque para pegar
 local function stepAutoBall()
     if not CFG.autoBallEnabled then return end
     if not State.hrp or not State.hrp.Parent then
@@ -508,42 +527,36 @@ local function stepAutoBall()
 
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
     local moveDir = getMoveDirection()
-    local leadPos = State.hrp.Position + (moveDir * 2.0)
-    local maxDist = CFG.reach + 20
+    local leadPos = State.hrp.Position + (moveDir * 1.8)
+    local maxDist = CFG.reach + 25
+    local parts = getCharacterParts()
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
             local delta = leadPos - ball.Position
             local dist = delta.Magnitude
 
-            if dist <= maxDist and dist > 1.5 then
-                local dir = delta.Unit
-                local speed = math.clamp(CFG.magneticStrength * 0.8 + (dist * 1.1), 16, 110)
-                local yVel = math.clamp(delta.Y * 3.5, -10, 12)
-
-                pcall(function()
-                    local bv = ball:FindFirstChild("CLB_Mag")
-                    if not bv then
-                        bv = Instance.new("BodyVelocity")
-                        bv.Name = "CLB_Mag"
-                        bv.MaxForce = Vector3.new(50000, 35000, 50000)
-                        bv.P = 950
-                        bv.Parent = ball
+            if dist <= maxDist then
+                if dist <= CFG.reach then
+                    for _, part in ipairs(parts) do
+                        if part and part.Parent then
+                            triggerTouchOnPart(ball, part)
+                        end
                     end
-                    bv.MaxForce = Vector3.new(50000, 35000, 50000)
-                    bv.Velocity = Vector3.new(dir.X * speed, yVel, dir.Z * speed)
-                end)
-            else
-                pcall(function()
-                    local bv = ball:FindFirstChild("CLB_Mag")
-                    if bv then bv:Destroy() end
-                end)
+                end
+
+                if dist > 1.0 then
+                    local dir = delta.Unit
+                    local speed = math.clamp(CFG.magneticStrength * 0.95 + (dist * 1.5), 22, 130)
+                    local yVel = math.clamp(delta.Y * 4.2, -14, 15)
+                    applyBallForce(ball, "CLB_Mag", Vector3.new(dir.X * speed, yVel, dir.Z * speed), Vector3.new(70000, 55000, 70000), nil)
+                end
             end
         end
     end
 end
 
--- Goleiro: AutoCatch
+-- Goleiro: AutoCatch — pega a bola puxando para o goleiro e forçando toque/controle
 local function stepAutoCatch()
     if not CFG.autoCatchEnabled then return end
     local now = tick()
@@ -555,50 +568,33 @@ local function stepAutoCatch()
 
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
     local parts = getCharacterParts()
-    local catchAnchor = State.hrp.Position + (State.hrp.CFrame.LookVector * 1.2)
+    local catchTarget = State.hrp.Position + (State.hrp.CFrame.LookVector * 1.1)
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
             local dist = (ball.Position - State.hrp.Position).Magnitude
             if dist <= CFG.catchReach then
                 State.lastCatch = now
+
                 for _, part in ipairs(parts) do
                     if part and part.Parent then
                         triggerTouchOnPart(ball, part)
                     end
                 end
 
-                local toAnchor = catchAnchor - ball.Position
-                local speed = math.clamp(14 + (CFG.catchPower * 6), 16, 85)
-                local pullVel = (toAnchor.Magnitude > 0.05)
-                    and (toAnchor.Unit * speed + Vector3.new(0, 1.5, 0))
-                    or Vector3.new(0, 1.5, 0)
+                local toCatch = catchTarget - ball.Position
+                local pullSpeed = math.clamp(22 + (CFG.catchPower * 8), 24, 110)
+                local pullVel = (toCatch.Magnitude > 0.1)
+                    and (toCatch.Unit * pullSpeed + Vector3.new(0, 1.5, 0))
+                    or Vector3.zero
 
-                pcall(function()
-                    local bv = ball:FindFirstChild("ZUNO_Catch")
-                    if not bv then
-                        bv = Instance.new("BodyVelocity")
-                        bv.Name = "ZUNO_Catch"
-                        bv.MaxForce = Vector3.new(55000, 55000, 55000)
-                        bv.P = 1000
-                        bv.Parent = ball
-                    end
-                    bv.MaxForce = Vector3.new(55000, 55000, 55000)
-                    bv.Velocity = pullVel
-                    ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity:Lerp(pullVel, 0.45)
-
-                    task.delay(0.12, function()
-                        pcall(function()
-                            if bv and bv.Parent then bv:Destroy() end
-                        end)
-                    end)
-                end)
+                applyBallForce(ball, "ZUNO_Catch", pullVel, Vector3.new(80000, 80000, 80000), 0.16)
             end
         end
     end
 end
 
--- Goleiro: AutoDive (sem chamar ChangeState(Jumping) para nao acionar anti-cheat de Humanoid)
+-- Goleiro: AutoDive — mergulha na bola e já tenta pegar/tocar nela
 local function stepAutoDive()
     if not CFG.autoDiveEnabled then return end
     local now = tick()
@@ -609,14 +605,20 @@ local function stepAutoDive()
     if not State.hrp then return end
 
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
+    local parts = getCharacterParts()
+
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
             local toBall = ball.Position - State.hrp.Position
             local dist = toBall.Magnitude
-            if dist <= CFG.diveReach and dist > 2.5 then
-                local ballVel = ball.AssemblyLinearVelocity
-                local incoming = (ballVel.Magnitude > 7) and (ballVel.Unit:Dot((-toBall.Unit)) > 0.15) or (dist <= CFG.diveReach * 0.6)
-                if incoming then
+            if dist <= CFG.diveReach then
+                for _, part in ipairs(parts) do
+                    if part and part.Parent then
+                        triggerTouchOnPart(ball, part)
+                    end
+                end
+
+                if dist > 2.2 then
                     State.lastDive = now
                     local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
                     if flatDir.Magnitude < 0.05 then
@@ -627,7 +629,7 @@ local function stepAutoDive()
                     end
                     flatDir = flatDir.Unit
 
-                    local yBoost = math.clamp((ball.Position.Y - State.hrp.Position.Y) * 1.1 + CFG.diveUpForce * 0.35, 4, CFG.diveUpForce)
+                    local yBoost = math.clamp((ball.Position.Y - State.hrp.Position.Y) * 1.2 + CFG.diveUpForce * 0.4, 5, CFG.diveUpForce)
                     local diveVel = Vector3.new(flatDir.X * CFG.diveSpeed, yBoost, flatDir.Z * CFG.diveSpeed)
 
                     pcall(function()
@@ -636,11 +638,11 @@ local function stepAutoDive()
                         if not hrpBv then
                             hrpBv = Instance.new("BodyVelocity")
                             hrpBv.Name = "ZUNO_Dive"
-                            hrpBv.MaxForce = Vector3.new(50000, 35000, 50000)
-                            hrpBv.P = 900
+                            hrpBv.MaxForce = Vector3.new(55000, 40000, 55000)
+                            hrpBv.P = 950
                             hrpBv.Parent = State.hrp
                         end
-                        hrpBv.MaxForce = Vector3.new(50000, 35000, 50000)
+                        hrpBv.MaxForce = Vector3.new(55000, 40000, 55000)
                         hrpBv.Velocity = diveVel
 
                         task.delay(0.16, function()
@@ -656,7 +658,7 @@ local function stepAutoDive()
     end
 end
 
-local function clearBallForces(nameFilter)
+local function clearAllBallForces(nameFilter)
     local list = (#State.balls > 0) and State.balls or scanBalls(true)
     for _, ball in ipairs(list) do
         if ball and ball.Parent then
@@ -672,7 +674,7 @@ local function clearBallForces(nameFilter)
 end
 
 -- ============================================================================
--- 6. AUTO SEGUIR ESTAVEL + DEMAIS FUNCOES
+-- 6. AUTO SEGUIR + DEMAIS FUNCOES
 -- ============================================================================
 local function updateFloatFollowButton()
     local btn = State.uiReferences.floatBtn
@@ -703,7 +705,6 @@ local function setAutoFollow(enabled)
     end
 end
 
--- Auto Seguir sem bug: respeita cooldown e distancia minima para nao tremer
 local function stepAutoFollow()
     if not CFG.autoFollowEnabled then return end
     local now = tick()
@@ -767,18 +768,7 @@ local function stepControlBall()
 
     if moveDir.Magnitude > 0 then
         moveDir = moveDir.Unit
-        pcall(function()
-            local ball = State.controlTargetBall
-            local bv = ball:FindFirstChild("CLB_Ctrl")
-            if not bv then
-                bv = Instance.new("BodyVelocity")
-                bv.Name = "CLB_Ctrl"
-                bv.MaxForce = Vector3.new(60000, 60000, 60000)
-                bv.Parent = ball
-            end
-            bv.Velocity = moveDir * CFG.controlSpeed
-            ball.AssemblyAngularVelocity = Vector3.zero
-        end)
+        applyBallForce(State.controlTargetBall, "CLB_Ctrl", moveDir * CFG.controlSpeed, Vector3.new(75000, 75000, 75000), nil)
     end
 end
 
@@ -1080,17 +1070,17 @@ local function stopSpectate()
 end
 
 -- ============================================================================
--- 7. INTERFACE CORRIGIDA (SEM BUG DE SCROLL, ALTURA FIXA, PAGINA GOLEIROS)
+-- 7. INTERFACE
 -- ============================================================================
 local function buildInterface()
     local parentGui = getGuiParent()
-    local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V33_GUI")
+    local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V34_GUI")
     if existingMain then existingMain:Destroy() end
-    local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V33_FLOAT")
+    local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V34_FLOAT")
     if existingFloat then existingFloat:Destroy() end
 
     local screenGui = Instance.new("ScreenGui")
-    screenGui.Name = "ZUNO_HUB_V33_GUI"
+    screenGui.Name = "ZUNO_HUB_V34_GUI"
     screenGui.ResetOnSpawn = false
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     pcall(function() screenGui.Parent = parentGui end)
@@ -1116,7 +1106,6 @@ local function buildInterface()
     mainFrame.Parent = screenGui
     Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
 
-    -- Barra superior fixa
     local topBar = Instance.new("Frame")
     topBar.Size = UDim2.new(1, 0, 0, 44)
     topBar.Position = UDim2.new(0, 0, 0, 0)
@@ -1129,7 +1118,7 @@ local function buildInterface()
     titleLbl.Size = UDim2.new(0.7, 0, 1, 0)
     titleLbl.Position = UDim2.new(0, 14, 0, 0)
     titleLbl.BackgroundTransparency = 1
-    titleLbl.Text = "ZUNO HUB V3.3"
+    titleLbl.Text = "ZUNO HUB V3.4"
     titleLbl.TextColor3 = C_TEXT
     titleLbl.TextSize = 15
     titleLbl.Font = Enum.Font.GothamBold
@@ -1161,7 +1150,6 @@ local function buildInterface()
     minBtn.MouseButton1Click:Connect(function() mainFrame.Visible = false end)
     closeBtn.MouseButton1Click:Connect(function() mainFrame.Visible = false end)
 
-    -- Menu lateral fixo
     local sidebar = Instance.new("Frame")
     sidebar.Size = UDim2.new(0, 145, 1, -44)
     sidebar.Position = UDim2.new(0, 0, 0, 44)
@@ -1378,8 +1366,8 @@ local function buildInterface()
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    -- Pagina 1: Hitbox (BF e Reach limpos, sem alterar Size e sem mexer em Humanoid)
-    local tBf = addToggle(pageHitbox, "BF Alcance (Pes)", CFG.bfEnabled, function(v)
+    -- Pagina 1: Hitbox
+    local tBf = addToggle(pageHitbox, "BF Conducao (Pes)", CFG.bfEnabled, function(v)
         CFG.bfEnabled = v
         if v then scanBalls(true) end
     end)
@@ -1387,7 +1375,7 @@ local function buildInterface()
         CFG.headEnabled = v
         if v then scanBalls(true) end
     end)
-    local tTouch = addToggle(pageHitbox, "Reach (Alcance Limpo)", CFG.touchEnabled, function(v)
+    local tTouch = addToggle(pageHitbox, "Reach (Pegar Bola)", CFG.touchEnabled, function(v)
         CFG.touchEnabled = v
         if v then scanBalls(true) end
     end)
@@ -1402,10 +1390,10 @@ local function buildInterface()
         updateReachSphere()
     end)
 
-    -- Pagina 2: Bola & Chute (Auto Seguir estavel)
-    local tAutoBall = addToggle(pageBall, "AutoBall (Magnetismo)", CFG.autoBallEnabled, function(v)
+    -- Pagina 2: Bola & Chute
+    local tAutoBall = addToggle(pageBall, "AutoBall (Pegar & Puxar)", CFG.autoBallEnabled, function(v)
         CFG.autoBallEnabled = v
-        if v then scanBalls(true) else clearBallForces("CLB_Mag") end
+        if v then scanBalls(true) else clearAllBallForces("CLB_Mag") end
     end)
     local sMag = addSlider(pageBall, "Forca AutoBall", 10, 160, CFG.magneticStrength, "pwr", function(v)
         CFG.magneticStrength = v
@@ -1433,7 +1421,7 @@ local function buildInterface()
         if v then
             State.controlTargetBall = getClosestBall()
         else
-            clearBallForces("CLB_Ctrl")
+            clearAllBallForces("CLB_Ctrl")
             State.controlTargetBall = nil
         end
     end)
@@ -1444,7 +1432,7 @@ local function buildInterface()
     -- Pagina 3: Goleiros
     local tAutoCatch = addToggle(pageGK, "AutoCatch", CFG.autoCatchEnabled, function(v)
         CFG.autoCatchEnabled = v
-        if v then scanBalls(true) else clearBallForces("ZUNO_Catch") end
+        if v then scanBalls(true) else clearAllBallForces("ZUNO_Catch") end
     end)
     local sCatchReach = addSlider(pageGK, "Alcance AutoCatch", 4, 50, CFG.catchReach, "studs", function(v)
         CFG.catchReach = v
@@ -1519,7 +1507,7 @@ local function buildInterface()
         for k, v in pairs(DEFAULT_CFG) do
             CFG[k] = v
         end
-        clearBallForces(nil)
+        clearAllBallForces(nil)
         stopRGB()
         applyFOV()
         updateReachSphere()
@@ -1604,7 +1592,7 @@ local function buildInterface()
     bubble.Size = UDim2.new(0, 48, 0, 48)
     bubble.Position = UDim2.new(0.04, 0, 0.22, 0)
     bubble.BackgroundColor3 = C_SIDE
-    bubble.Text = "ZUNO\nV3.3"
+    bubble.Text = "ZUNO\nV3.4"
     bubble.TextColor3 = C_TEXT
     bubble.Font = Enum.Font.GothamBold
     bubble.TextSize = 11
@@ -1637,7 +1625,7 @@ local function buildInterface()
 
     -- Botao flutuante SEGUIR
     local floatGui = Instance.new("ScreenGui")
-    floatGui.Name = "ZUNO_HUB_V33_FLOAT"
+    floatGui.Name = "ZUNO_HUB_V34_FLOAT"
     floatGui.ResetOnSpawn = false
     pcall(function() floatGui.Parent = parentGui end)
 
@@ -1752,13 +1740,13 @@ task.spawn(function()
         pcall(function()
             scanBalls(false)
             if not CFG.autoBallEnabled then
-                clearBallForces("CLB_Mag")
+                clearAllBallForces("CLB_Mag")
             end
             if not CFG.autoCatchEnabled then
-                clearBallForces("ZUNO_Catch")
+                clearAllBallForces("ZUNO_Catch")
             end
         end)
     end
 end)
 
-notify("ZUNO HUB V3.3", "UI corrigida, BF/Reach limpos e Auto Seguir estavel.", 3)
+notify("ZUNO HUB V3.4", "BF na conducao + comandos pegando a bola.", 3)
