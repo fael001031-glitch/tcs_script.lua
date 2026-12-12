@@ -17,13 +17,36 @@ local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
 local function getGuiParent()
+    local playerGui = LocalPlayer and (LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10))
     local ok, parentObj = pcall(function()
         return CoreGui
     end)
     if ok and parentObj then
-        return parentObj
+        local canUseCore = pcall(function()
+            local probe = Instance.new("Frame")
+            probe.Parent = parentObj
+            probe:Destroy()
+        end)
+        if canUseCore then
+            return parentObj
+        end
     end
-    return LocalPlayer:WaitForChild("PlayerGui")
+    return playerGui
+end
+
+local function attachGui(guiObj, preferredParent)
+    if not guiObj then return end
+    local ok = pcall(function()
+        guiObj.Parent = preferredParent
+    end)
+    if not ok or not guiObj.Parent then
+        local playerGui = LocalPlayer and (LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10))
+        if playerGui then
+            pcall(function()
+                guiObj.Parent = playerGui
+            end)
+        end
+    end
 end
 
 local function notify(titleText, bodyText, durationSec)
@@ -353,7 +376,6 @@ local function gentleBallImpulse(ball, vel, alpha)
     end)
 end
 
--- Super Chute usando a tool equipada e alcance controlado
 local function executeSuperKick(ball, maxDist)
     if not CFG.kickEnabled or CFG.kickPower <= 0 then return false end
     local now = tick()
@@ -380,7 +402,6 @@ local function executeSuperKick(ball, maxDist)
     return true
 end
 
--- Reach Tool: aciona a tool do TCS dentro de CFG.reach
 local function stepReachTouch()
     if not CFG.touchEnabled then return end
     local now = tick()
@@ -410,7 +431,6 @@ local function stepReachTouch()
     end
 end
 
--- BF Tool: atua no alcance/tempo da tool sem disparar hrp/Activate que gera erro de Humanoid
 local function stepBigfoot()
     if not CFG.bfEnabled then return end
     local now = tick()
@@ -434,7 +454,6 @@ local function stepBigfoot()
 
             if inBfRange then
                 State.lastBfStep = now
-                -- Aplica toque apenas nas partes da tool equipada, sem hrp ou Activate forçado
                 if tool and tool:IsA("Tool") and tool.Parent == State.character then
                     applyToolTouchOnly(ball, tool)
                 end
@@ -443,7 +462,6 @@ local function stepBigfoot()
     end
 end
 
--- Head Tool: alcance real escala diretamente conforme a barra CFG.headReach
 local function stepHead()
     if not CFG.headEnabled then return end
     local now = tick()
@@ -465,7 +483,6 @@ local function stepHead()
                 triggerTouchOnPart(ball, head)
                 applyToolTouchOnly(ball, tool)
 
-                -- Escala a força/resposta conforme o valor real da barra de alcance da Head
                 local reachRatio = math.clamp(effectiveHeadReach / 10, 0.4, 3.0)
                 local headerSpeed = math.clamp(18 * reachRatio, 14, 62)
                 local liftVel = (CFG.kickEnabled and CFG.kickPower > 0)
@@ -478,7 +495,6 @@ local function stepHead()
     end
 end
 
--- AutoBall: puxada moderada dentro de CFG.reach + 10 sem causar bug de Humanoid
 local function stepAutoBall()
     if not CFG.autoBallEnabled then return end
     local origin = getAnchorPos()
@@ -508,7 +524,6 @@ local function stepAutoBall()
     end
 end
 
--- Goleiro: AutoCatch dentro de CFG.catchReach
 local function stepAutoCatch()
     if not CFG.autoCatchEnabled then return end
     local now = tick()
@@ -537,7 +552,6 @@ local function stepAutoCatch()
     end
 end
 
--- Goleiro: AutoDive dentro de CFG.diveReach
 local function stepAutoDive()
     if not CFG.autoDiveEnabled then return end
     local now = tick()
@@ -765,7 +779,7 @@ local function ensureTPSAlertGui()
     frame.BackgroundTransparency = 0.15
     frame.BorderSizePixel = 0
     frame.Visible = false
-    frame.Parent = getGuiParent()
+    attachGui(frame, getGuiParent())
 
     Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
     local stroke = Instance.new("UIStroke", frame)
@@ -860,7 +874,7 @@ local function stepESP()
                     bb.Size = UDim2.new(0, 72, 0, 36)
                     bb.StudsOffset = Vector3.new(0, 2.8, 0)
                     bb.AlwaysOnTop = true
-                    bb.Parent = getGuiParent()
+                    attachGui(bb, getGuiParent())
 
                     local nameLbl = Instance.new("TextLabel")
                     nameLbl.Size = UDim2.new(1, 0, 0.5, 0)
@@ -889,7 +903,7 @@ local function stepESP()
                     hl.FillColor = (ball.Name == "TPS") and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(34, 197, 94)
                     hl.FillTransparency = 0.55
                     hl.OutlineColor = Color3.fromRGB(250, 204, 21)
-                    hl.Parent = getGuiParent()
+                    attachGui(hl, getGuiParent())
 
                     State.esps[ball] = {bb = bb, distLbl = distLbl, hl = hl}
                 end)
@@ -948,16 +962,16 @@ end
 -- ============================================================================
 local function buildInterface()
     local parentGui = getGuiParent()
-    local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V38_GUI")
+    local existingMain = parentGui and parentGui:FindFirstChild("ZUNO_HUB_V38_GUI")
     if existingMain then existingMain:Destroy() end
-    local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V38_FLOAT")
+    local existingFloat = parentGui and parentGui:FindFirstChild("ZUNO_HUB_V38_FLOAT")
     if existingFloat then existingFloat:Destroy() end
 
     local screenGui = Instance.new("ScreenGui")
     screenGui.Name = "ZUNO_HUB_V38_GUI"
     screenGui.ResetOnSpawn = false
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    pcall(function() screenGui.Parent = parentGui end)
+    attachGui(screenGui, parentGui)
 
     local C_BG = Color3.fromRGB(16, 19, 27)
     local C_SIDE = Color3.fromRGB(22, 26, 36)
@@ -1499,7 +1513,7 @@ local function buildInterface()
     local floatGui = Instance.new("ScreenGui")
     floatGui.Name = "ZUNO_HUB_V38_FLOAT"
     floatGui.ResetOnSpawn = false
-    pcall(function() floatGui.Parent = parentGui end)
+    attachGui(floatGui, parentGui)
 
     local floatBtn = Instance.new("TextButton")
     floatBtn.Name = "FollowFloat"
