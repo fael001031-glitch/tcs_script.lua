@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.7 (TCS Tools + Head Cabeçada Real + Alcance Reduzido)
+    ZUNO HUB - V3.8 (Head Alcance Real na Barra + BF Sem Bug de Humanoid)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -37,7 +37,7 @@ local function notify(titleText, bodyText, durationSec)
 end
 
 -- ============================================================================
--- 2. CONFIGURACOES (ALCANCES REDUZIDOS PARA EVITAR BUG DE HUMANOID)
+-- 2. CONFIGURACOES
 -- ============================================================================
 local CFG = {
     -- Hitbox & Alcance das Tools
@@ -314,7 +314,7 @@ local function getAimDirection()
 end
 
 -- ============================================================================
--- 5. LOGICA DE TOOLS DO TCS E HEAD CABECADA (SEM LEVITAR / SEM BUG HUMANOID)
+-- 5. LOGICA DE TOOLS DO TCS, HEAD CABECADA E BF LIMPO
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
     if not firetouchinterest or not ball or not part then return end
@@ -324,14 +324,18 @@ local function triggerTouchOnPart(ball, part)
     end)
 end
 
-local function applyToolAction(ball, tool)
+local function applyToolTouchOnly(ball, tool)
     if not ball or not ball.Parent then return end
-    local tParts = getToolParts(tool)
-    for _, tp in ipairs(tParts) do
+    for _, tp in ipairs(getToolParts(tool)) do
         if tp and tp.Parent then
             triggerTouchOnPart(ball, tp)
         end
     end
+end
+
+local function applyFullToolAction(ball, tool)
+    if not ball or not ball.Parent then return end
+    applyToolTouchOnly(ball, tool)
     if State.hrp and State.hrp.Parent then
         triggerTouchOnPart(ball, State.hrp)
     end
@@ -364,7 +368,7 @@ local function executeSuperKick(ball, maxDist)
     end
 
     local tool = getEquippedTool()
-    applyToolAction(ball, tool)
+    applyFullToolAction(ball, tool)
 
     State.lastKick = now
     local aimDir = getAimDirection()
@@ -393,7 +397,7 @@ local function stepReachTouch()
         if ball and ball.Parent and not ball.Anchored then
             if (ball.Position - origin).Magnitude <= CFG.reach then
                 State.lastReachStep = now
-                applyToolAction(ball, tool)
+                applyFullToolAction(ball, tool)
 
                 if CFG.kickEnabled then
                     executeSuperKick(ball, CFG.reach)
@@ -406,54 +410,38 @@ local function stepReachTouch()
     end
 end
 
--- BF Tool: usa os pes e tool de conducao/drible dentro de CFG.bfReach
+-- BF Tool sem erro de Humanoid: usa apenas pes e toque da tool dentro de CFG.bfReach
 local function stepBigfoot()
     if not CFG.bfEnabled then return end
     local now = tick()
     if now - State.lastBfStep < CFG.stepCooldown then return end
 
-    local origin = getAnchorPos()
-    if not origin then return end
-
     local tool = getEquippedTool()
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
     local feet = getFeetOnly()
-    local aimDir = getAimDirection()
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
-            local inRange = (ball.Position - origin).Magnitude <= CFG.bfReach
-            if not inRange then
-                for _, foot in ipairs(feet) do
-                    if foot and foot.Parent and (ball.Position - foot.Position).Magnitude <= CFG.bfReach then
-                        inRange = true
-                        triggerTouchOnPart(ball, foot)
-                        break
-                    end
-                end
-            else
-                for _, foot in ipairs(feet) do
-                    if foot and foot.Parent then
-                        triggerTouchOnPart(ball, foot)
-                    end
+            local touchedFoot = false
+            for _, foot in ipairs(feet) do
+                if foot and foot.Parent and (ball.Position - foot.Position).Magnitude <= CFG.bfReach then
+                    touchedFoot = true
+                    triggerTouchOnPart(ball, foot)
                 end
             end
 
-            if inRange then
+            if touchedFoot then
                 State.lastBfStep = now
-                applyToolAction(ball, tool)
+                applyToolTouchOnly(ball, tool)
                 if CFG.kickEnabled then
                     executeSuperKick(ball, CFG.bfReach)
-                else
-                    local dribbleSpeed = math.clamp(16 + (CFG.bfReach * 0.5), 16, 36)
-                    gentleBallImpulse(ball, Vector3.new(aimDir.X * dribbleSpeed, 1.0, aimDir.Z * dribbleSpeed), 0.35)
                 end
             end
         end
     end
 end
 
--- Head Tool: apenas reach de cabecada (sem levitar nem puxar bola para cima)
+-- Head Tool: alcance real escala conforme CFG.headReach (sem levitar bola)
 local function stepHead()
     if not CFG.headEnabled then return end
     local now = tick()
@@ -472,14 +460,13 @@ local function stepHead()
             if distHead <= CFG.headReach then
                 State.lastHeadStep = now
                 triggerTouchOnPart(ball, head)
-                applyToolAction(ball, tool)
+                applyToolTouchOnly(ball, tool)
 
                 if CFG.kickEnabled then
                     executeSuperKick(ball, CFG.headReach)
-                elseif distHead <= (CFG.headReach * 0.65) then
-                    -- Impulso curto de cabecada frontal/baixo sem levitar
-                    local headerVel = Vector3.new(aimDir.X * 22, -2, aimDir.Z * 22)
-                    gentleBallImpulse(ball, headerVel, 0.35)
+                else
+                    local headerSpeed = math.clamp(16 + (CFG.headReach * 1.1), 16, 44)
+                    gentleBallImpulse(ball, Vector3.new(aimDir.X * headerSpeed, -2, aimDir.Z * headerSpeed), 0.4)
                 end
             end
         end
@@ -504,7 +491,7 @@ local function stepAutoBall()
             local dist = delta.Magnitude
             if dist <= maxDist then
                 if dist <= CFG.reach then
-                    applyToolAction(ball, tool)
+                    applyFullToolAction(ball, tool)
                 end
                 if dist > 1.2 then
                     local speed = math.clamp(CFG.magneticStrength * 0.75 + dist, 16, 75)
@@ -535,7 +522,7 @@ local function stepAutoCatch()
             local dist = (ball.Position - origin).Magnitude
             if dist <= CFG.catchReach then
                 State.lastCatch = now
-                applyToolAction(ball, tool)
+                applyFullToolAction(ball, tool)
                 local toCatch = catchPos - ball.Position
                 local speed = math.clamp(18 + (CFG.catchPower * 6), 18, 75)
                 local vel = (toCatch.Magnitude > 0.1) and (toCatch.Unit * speed) or Vector3.zero
@@ -562,7 +549,7 @@ local function stepAutoDive()
             local toBall = ball.Position - origin
             local dist = toBall.Magnitude
             if dist <= CFG.diveReach then
-                applyToolAction(ball, tool)
+                applyFullToolAction(ball, tool)
                 if dist > 2.2 then
                     State.lastDive = now
                     local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
@@ -956,13 +943,13 @@ end
 -- ============================================================================
 local function buildInterface()
     local parentGui = getGuiParent()
-    local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V37_GUI")
+    local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V38_GUI")
     if existingMain then existingMain:Destroy() end
-    local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V37_FLOAT")
+    local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V38_FLOAT")
     if existingFloat then existingFloat:Destroy() end
 
     local screenGui = Instance.new("ScreenGui")
-    screenGui.Name = "ZUNO_HUB_V37_GUI"
+    screenGui.Name = "ZUNO_HUB_V38_GUI"
     screenGui.ResetOnSpawn = false
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     pcall(function() screenGui.Parent = parentGui end)
@@ -1000,7 +987,7 @@ local function buildInterface()
     titleLbl.Size = UDim2.new(0.7, 0, 1, 0)
     titleLbl.Position = UDim2.new(0, 14, 0, 0)
     titleLbl.BackgroundTransparency = 1
-    titleLbl.Text = "ZUNO HUB V3.7 (TCS)"
+    titleLbl.Text = "ZUNO HUB V3.8 (TCS)"
     titleLbl.TextColor3 = C_TEXT
     titleLbl.TextSize = 15
     titleLbl.Font = Enum.Font.GothamBold
@@ -1248,8 +1235,8 @@ local function buildInterface()
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    -- Pagina 1: Hitbox (Tools do TCS + Head Cabecada + Alcances Reduzidos)
-    local tBf = addToggle(pageHitbox, "BF Tool (Pes / Drible)", CFG.bfEnabled, function(v)
+    -- Pagina 1: Hitbox
+    local tBf = addToggle(pageHitbox, "BF Tool (Pes Limpo)", CFG.bfEnabled, function(v)
         CFG.bfEnabled = v
         if v then scanBalls(true) end
     end)
@@ -1264,7 +1251,7 @@ local function buildInterface()
     local sBfReach = addSlider(pageHitbox, "Alcance BF", 2, 25, CFG.bfReach, "studs", function(v)
         CFG.bfReach = v
     end)
-    local sHeadReach = addSlider(pageHitbox, "Alcance Cabecada", 2, 25, CFG.headReach, "studs", function(v)
+    local sHeadReach = addSlider(pageHitbox, "Alcance Cabecada", 2, 30, CFG.headReach, "studs", function(v)
         CFG.headReach = v
     end)
     local sReach = addSlider(pageHitbox, "Alcance Reach Tool", 2, 30, CFG.reach, "studs", function(v)
@@ -1472,7 +1459,7 @@ local function buildInterface()
     bubble.Size = UDim2.new(0, 48, 0, 48)
     bubble.Position = UDim2.new(0.04, 0, 0.22, 0)
     bubble.BackgroundColor3 = C_SIDE
-    bubble.Text = "ZUNO\nV3.7"
+    bubble.Text = "ZUNO\nV3.8"
     bubble.TextColor3 = C_TEXT
     bubble.Font = Enum.Font.GothamBold
     bubble.TextSize = 11
@@ -1505,7 +1492,7 @@ local function buildInterface()
 
     -- Botao flutuante SEGUIR
     local floatGui = Instance.new("ScreenGui")
-    floatGui.Name = "ZUNO_HUB_V37_FLOAT"
+    floatGui.Name = "ZUNO_HUB_V38_FLOAT"
     floatGui.ResetOnSpawn = false
     pcall(function() floatGui.Parent = parentGui end)
 
@@ -1623,4 +1610,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.7", "Tools do TCS, Head cabecada e alcances reduzidos.", 3)
+notify("ZUNO HUB V3.8", "Head alcance real na barra e BF sem bug de Humanoid.", 3)
