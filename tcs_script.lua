@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.8 (Tools & BF Unificados + AutoBall Suave Sem Paradinhas)
+    ZUNO HUB - V3.8 (GK So na Tool de GK + Alcance Real em Todas as Tools Incl. GK)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -63,9 +63,9 @@ end
 -- 2. CONFIGURACOES
 -- ============================================================================
 local CFG = {
-    -- Hitbox & Alcance das Tools
-    reach = 13,
-    headReach = 10,
+    -- Hitbox & Alcance das Tools (Inclui GK)
+    reach = 15,
+    headReach = 12,
     headEnabled = false,
     touchEnabled = false,
     sphereEnabled = false,
@@ -83,12 +83,12 @@ local CFG = {
     controlSpeed = 40,
     trainingMode = false,
 
-    -- Goleiros
+    -- Goleiros (So agem quando a tool de GK e ativada)
     autoCatchEnabled = false,
-    catchReach = 15,
+    catchReach = 16,
     catchPower = 5,
     autoDiveEnabled = false,
-    diveReach = 17,
+    diveReach = 18,
     diveSpeed = 42,
     diveUpForce = 11,
 
@@ -109,10 +109,10 @@ local CFG = {
     -- Timings & Teclas
     scanCooldown = 0.25,
     kickCooldown = 0.16,
-    stepCooldown = 0.06,
+    stepCooldown = 0.05,
     followCooldown = 0.16,
     catchCooldown = 0.16,
-    diveCooldown = 0.60,
+    diveCooldown = 0.55,
     keyToggleGui = Enum.KeyCode.RightControl,
     keyToggleFollow = Enum.KeyCode.RightBracket
 }
@@ -137,6 +137,8 @@ local State = {
     lastFollowMove = 0,
     lastCatch = 0,
     lastDive = 0,
+    lastGkActionTime = 0,
+    activeGkTool = nil,
     dt = 0.016,
     spherePart = nil,
     esps = {},
@@ -157,7 +159,7 @@ local State = {
     toolConns = {}
 }
 
-local TCS_ACTION_TOOLS = {
+local NON_GK_ACTION_TOOLS = {
     Chute = true,
     Passe = true,
     Longo = true,
@@ -176,7 +178,7 @@ local BALL_PARENT_NAMES = {
 }
 
 -- ============================================================================
--- 4. REFERENCIAS, TOOLS DO TCS E BOLAS
+-- 4. REFERENCIAS, TOOLS (INCLUINDO GK) E BOLAS
 -- ============================================================================
 local function refreshCharacter()
     local char = LocalPlayer.Character
@@ -190,17 +192,38 @@ local function refreshCharacter()
     end
 end
 
-local function isActionTool(tool)
-    return tool and tool:IsA("Tool") and TCS_ACTION_TOOLS[tool.Name] == true
+local function isGkTool(tool)
+    if not tool or not tool:IsA("Tool") then return false end
+    if NON_GK_ACTION_TOOLS[tool.Name] then return false end
+    local n = string.lower(tool.Name)
+    return string.find(n, "gk", 1, true) ~= nil
+        or string.find(n, "gol", 1, true) ~= nil
+        or string.find(n, "catch", 1, true) ~= nil
+        or string.find(n, "dive", 1, true) ~= nil
+        or string.find(n, "defes", 1, true) ~= nil
+        or string.find(n, "luva", 1, true) ~= nil
+        or string.find(n, "agar", 1, true) ~= nil
 end
 
-local function getEquippedActionTool()
+local function isAnyPlayerTool(tool)
+    return tool and tool:IsA("Tool")
+end
+
+local function getEquippedTool()
     if not State.character then refreshCharacter() end
     if not State.character then return nil end
     for _, child in ipairs(State.character:GetChildren()) do
-        if isActionTool(child) then
+        if child:IsA("Tool") then
             return child
         end
+    end
+    return nil
+end
+
+local function getEquippedGkTool()
+    local tool = getEquippedTool()
+    if tool and isGkTool(tool) then
+        return tool
     end
     return nil
 end
@@ -314,7 +337,7 @@ local function getAimDirection()
 end
 
 -- ============================================================================
--- 5. LOGICA DE TOOLS (CHUTE, PASSE, LONGO, ENFRENTAR, DRIBLE), SUPER CHUTE E AUTOBALL
+-- 5. ALCANCE REAL DE TODAS AS TOOLS (INCL. GK), SUPER CHUTE E GK SOB COMANDO
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
     if not firetouchinterest or not ball or not part then return end
@@ -324,11 +347,34 @@ local function triggerTouchOnPart(ball, part)
     end)
 end
 
-local function applyToolTouchOnly(ball, tool)
-    if not ball or not ball.Parent or not isActionTool(tool) then return end
-    for _, tp in ipairs(getToolParts(tool)) do
+local function applyToolReachToBall(ball, tool, extraRange)
+    if not ball or not ball.Parent or not isAnyPlayerTool(tool) then return end
+    local origin = getAnchorPos()
+    if not origin then return end
+
+    local toolParts = getToolParts(tool)
+    if #toolParts == 0 then return end
+
+    -- Dispara o toque das partes da tool e projeta o toque virtual no alcance configurado da tool
+    for _, tp in ipairs(toolParts) do
         if tp and tp.Parent then
             triggerTouchOnPart(ball, tp)
+        end
+    end
+
+    local toBall = ball.Position - origin
+    local dist = toBall.Magnitude
+    local maxR = tonumber(extraRange) or CFG.reach
+    if dist <= maxR then
+        local handle = tool:FindFirstChild("Handle") or toolParts[1]
+        if handle and handle:IsA("BasePart") then
+            pcall(function()
+                local origCF = handle.CFrame
+                handle.CFrame = CFrame.new(ball.Position)
+                firetouchinterest(ball, handle, 0)
+                firetouchinterest(ball, handle, 1)
+                handle.CFrame = origCF
+            end)
         end
     end
 end
@@ -348,7 +394,7 @@ local function fireStrongKickOnBalls(maxDist)
     local origin = getAnchorPos()
     if not origin then return false end
 
-    local tool = getEquippedActionTool()
+    local tool = getEquippedTool()
     if not tool or tool.Name ~= "Chute" then return false end
 
     local list = (#State.balls > 0) and State.balls or scanBalls(true)
@@ -363,7 +409,7 @@ local function fireStrongKickOnBalls(maxDist)
         if ball and ball.Parent and not ball.Anchored then
             if (ball.Position - origin).Magnitude <= kickRange then
                 hitAny = true
-                applyToolTouchOnly(ball, tool)
+                applyToolReachToBall(ball, tool, kickRange)
                 pcall(function()
                     ball.AssemblyLinearVelocity = Vector3.new(aimDir.X * horizSpeed, upSpeed, aimDir.Z * horizSpeed)
                 end)
@@ -377,13 +423,72 @@ local function fireStrongKickOnBalls(maxDist)
     return hitAny
 end
 
+local function triggerGkActionForTool(tool)
+    if not isGkTool(tool) then return end
+    State.activeGkTool = tool
+    State.lastGkActionTime = tick()
+
+    local origin = getAnchorPos()
+    if not origin then return end
+
+    local list = (#State.balls > 0) and State.balls or scanBalls(true)
+    local aimDir = getAimDirection()
+
+    -- AutoCatch so quando a tool de GK e ativada
+    if CFG.autoCatchEnabled and (tick() - State.lastCatch >= CFG.catchCooldown) then
+        local catchPos = origin + (aimDir * 1.4)
+        for _, ball in ipairs(list) do
+            if ball and ball.Parent and not ball.Anchored then
+                local dist = (ball.Position - origin).Magnitude
+                if dist <= math.max(CFG.catchReach, CFG.reach) then
+                    State.lastCatch = tick()
+                    applyToolReachToBall(ball, tool, math.max(CFG.catchReach, CFG.reach))
+                    local toCatch = catchPos - ball.Position
+                    local speed = math.clamp(18 + (CFG.catchPower * 6), 18, 75)
+                    local vel = (toCatch.Magnitude > 0.1) and (toCatch.Unit * speed) or Vector3.zero
+                    gentleBallImpulse(ball, vel, 0.55)
+                end
+            end
+        end
+    end
+
+    -- AutoDive so quando a tool de GK e ativada
+    if CFG.autoDiveEnabled and State.hrp and State.hrp.Parent and (tick() - State.lastDive >= CFG.diveCooldown) then
+        for _, ball in ipairs(list) do
+            if ball and ball.Parent and not ball.Anchored then
+                local toBall = ball.Position - origin
+                local dist = toBall.Magnitude
+                if dist <= math.max(CFG.diveReach, CFG.reach) then
+                    applyToolReachToBall(ball, tool, math.max(CFG.diveReach, CFG.reach))
+                    if dist > 2.2 then
+                        State.lastDive = tick()
+                        local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
+                        if flatDir.Magnitude < 0.05 then flatDir = aimDir end
+                        flatDir = flatDir.Unit
+                        local yBoost = math.clamp((ball.Position.Y - origin.Y) * 0.8 + CFG.diveUpForce * 0.3, 3, CFG.diveUpForce)
+                        local diveVel = Vector3.new(flatDir.X * CFG.diveSpeed, yBoost, flatDir.Z * CFG.diveSpeed)
+                        pcall(function()
+                            State.hrp.CFrame = CFrame.lookAt(origin, origin + flatDir)
+                            State.hrp.AssemblyLinearVelocity = State.hrp.AssemblyLinearVelocity:Lerp(diveVel, 0.55)
+                        end)
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function hookToolActions(tool)
-    if not isActionTool(tool) then return end
+    if not isAnyPlayerTool(tool) then return end
     if State.toolConns[tool] then return end
 
     local conn = tool.Activated:Connect(function()
         if tool.Name == "Chute" and CFG.kickEnabled then
             fireStrongKickOnBalls(math.max(CFG.reach, 14))
+        end
+        if isGkTool(tool) then
+            triggerGkActionForTool(tool)
         end
     end)
     State.toolConns[tool] = conn
@@ -405,6 +510,7 @@ local function bindPlayerTools()
     end
 end
 
+-- Aumenta o alcance real da tool equipada (incluindo tools de GK) na bola
 local function stepToolsReach()
     if not CFG.touchEnabled then return end
     local now = tick()
@@ -413,17 +519,17 @@ local function stepToolsReach()
     local origin = getAnchorPos()
     if not origin then return end
 
-    local tool = getEquippedActionTool()
-    if not tool then return end
+    local tool = getEquippedTool()
+    if not isAnyPlayerTool(tool) then return end
 
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
-    local reachLimit = tonumber(CFG.reach) or 13
+    local reachLimit = isGkTool(tool) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 15)
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
             if (ball.Position - origin).Magnitude <= reachLimit then
                 State.lastReachStep = now
-                applyToolTouchOnly(ball, tool)
+                applyToolReachToBall(ball, tool, reachLimit)
                 if tool.Name == "Chute" and CFG.kickEnabled then
                     fireStrongKickOnBalls(reachLimit)
                 end
@@ -432,6 +538,7 @@ local function stepToolsReach()
     end
 end
 
+-- Alcance extra de tool para cabecada (funciona com qualquer tool equipada)
 local function stepHead()
     if not CFG.headEnabled then return end
     local now = tick()
@@ -440,23 +547,23 @@ local function stepHead()
     local origin = getAnchorPos()
     if not origin then return end
 
-    local tool = getEquippedActionTool()
-    if not tool then return end
+    local tool = getEquippedTool()
+    if not isAnyPlayerTool(tool) then return end
 
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
-    local reachLimit = tonumber(CFG.headReach) or 10
+    local reachLimit = tonumber(CFG.headReach) or 12
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
             if (ball.Position - origin).Magnitude <= reachLimit then
                 State.lastHeadStep = now
-                applyToolTouchOnly(ball, tool)
+                applyToolReachToBall(ball, tool, reachLimit)
             end
         end
     end
 end
 
--- AutoBall bem fluido e suave: sem paradinhas secas no chao ou no ar, so uma leve acomodacao
+-- AutoBall bem fluido e suave: sem paradinhas secas no chao ou no ar
 local function stepAutoBall()
     if not CFG.autoBallEnabled then return end
     local origin = getAnchorPos()
@@ -491,66 +598,13 @@ local function stepAutoBall()
     end
 end
 
-local function stepAutoCatch()
-    if not CFG.autoCatchEnabled then return end
-    local now = tick()
-    if now - State.lastCatch < CFG.catchCooldown then return end
-
-    local origin = getAnchorPos()
-    if not origin then return end
-
-    local tool = getEquippedActionTool()
-    local list = (#State.balls > 0) and State.balls or scanBalls(false)
-    local aimDir = getAimDirection()
-    local catchPos = origin + (aimDir * 1.2)
-
-    for _, ball in ipairs(list) do
-        if ball and ball.Parent and not ball.Anchored then
-            local dist = (ball.Position - origin).Magnitude
-            if dist <= CFG.catchReach then
-                State.lastCatch = now
-                applyToolTouchOnly(ball, tool)
-                local toCatch = catchPos - ball.Position
-                local speed = math.clamp(18 + (CFG.catchPower * 6), 18, 75)
-                local vel = (toCatch.Magnitude > 0.1) and (toCatch.Unit * speed) or Vector3.zero
-                gentleBallImpulse(ball, vel, 0.5)
-            end
-        end
-    end
-end
-
-local function stepAutoDive()
-    if not CFG.autoDiveEnabled then return end
-    local now = tick()
-    if now - State.lastDive < CFG.diveCooldown then return end
-    if not State.hrp or not State.hrp.Parent then refreshCharacter() end
-    if not State.hrp then return end
-
-    local origin = State.hrp.Position
-    local tool = getEquippedActionTool()
-    local list = (#State.balls > 0) and State.balls or scanBalls(false)
-
-    for _, ball in ipairs(list) do
-        if ball and ball.Parent and not ball.Anchored then
-            local toBall = ball.Position - origin
-            local dist = toBall.Magnitude
-            if dist <= CFG.diveReach then
-                applyToolTouchOnly(ball, tool)
-                if dist > 2.2 then
-                    State.lastDive = now
-                    local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
-                    if flatDir.Magnitude < 0.05 then flatDir = getAimDirection() end
-                    flatDir = flatDir.Unit
-                    local yBoost = math.clamp((ball.Position.Y - origin.Y) * 0.8 + CFG.diveUpForce * 0.3, 3, CFG.diveUpForce)
-                    local diveVel = Vector3.new(flatDir.X * CFG.diveSpeed, yBoost, flatDir.Z * CFG.diveSpeed)
-                    pcall(function()
-                        State.hrp.CFrame = CFrame.lookAt(origin, origin + flatDir)
-                        State.hrp.AssemblyLinearVelocity = State.hrp.AssemblyLinearVelocity:Lerp(diveVel, 0.55)
-                    end)
-                    break
-                end
-            end
-        end
+-- So acompanha a tool de GK por uma janela curta apos ela ser ativada (nunca puxa sem apertar nada)
+local function stepGkWindow()
+    if not CFG.autoCatchEnabled and not CFG.autoDiveEnabled then return end
+    local gkTool = getEquippedGkTool()
+    if not gkTool then return end
+    if (tick() - State.lastGkActionTime) <= 0.35 then
+        triggerGkActionForTool(gkTool)
     end
 end
 
@@ -1221,8 +1275,8 @@ local function buildInterface()
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    -- Pagina 1: Hitbox (Sem duplicidade: Alcance Tools unificado + Head Tool)
-    local tTouch = addToggle(pageHitbox, "Alcance Tools (TCS)", CFG.touchEnabled, function(v)
+    -- Pagina 1: Hitbox (Alcance de todas as tools incl. GK + Head)
+    local tTouch = addToggle(pageHitbox, "Alcance Tools (Todas Incl. GK)", CFG.touchEnabled, function(v)
         CFG.touchEnabled = v
         if v then scanBalls(true) end
     end)
@@ -1230,7 +1284,7 @@ local function buildInterface()
         CFG.reach = v
         updateReachSphere()
     end)
-    local tHead = addToggle(pageHitbox, "Head (Alcance Tool)", CFG.headEnabled, function(v)
+    local tHead = addToggle(pageHitbox, "Alcance Head (Tool)", CFG.headEnabled, function(v)
         CFG.headEnabled = v
         if v then scanBalls(true) end
     end)
@@ -1276,8 +1330,8 @@ local function buildInterface()
         teleportToClosestBall()
     end)
 
-    -- Pagina 3: Goleiros
-    local tAutoCatch = addToggle(pageGK, "AutoCatch", CFG.autoCatchEnabled, function(v)
+    -- Pagina 3: Goleiros (So agem na tool de GK ativada)
+    local tAutoCatch = addToggle(pageGK, "AutoCatch (Na Tool GK)", CFG.autoCatchEnabled, function(v)
         CFG.autoCatchEnabled = v
         if v then scanBalls(true) end
     end)
@@ -1287,7 +1341,7 @@ local function buildInterface()
     local sCatchPower = addSlider(pageGK, "Forca AutoCatch", 1, 10, CFG.catchPower, "lvl", function(v)
         CFG.catchPower = v
     end)
-    local tAutoDive = addToggle(pageGK, "AutoDive", CFG.autoDiveEnabled, function(v)
+    local tAutoDive = addToggle(pageGK, "AutoDive (Na Tool GK)", CFG.autoDiveEnabled, function(v)
         CFG.autoDiveEnabled = v
         if v then scanBalls(true) end
     end)
@@ -1561,8 +1615,7 @@ RunService.RenderStepped:Connect(function(delta)
         end
 
         stepAutoFollow()
-        stepAutoDive()
-        stepAutoCatch()
+        stepGkWindow()
         stepAutoBall()
         stepControlBall()
         stepTPBall()
@@ -1588,4 +1641,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.8", "Hitbox sem duplicacao e AutoBall suave sem paradinhas.", 3)
+notify("ZUNO HUB V3.8", "GK so na tool de GK e alcance ativo em todas as tools.", 3)
