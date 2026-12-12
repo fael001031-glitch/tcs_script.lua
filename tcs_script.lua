@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.8 (Tools TCS + Super Chute na Tool Chute + AutoBall Mais Disfarcado)
+    ZUNO HUB - V3.8 (Tools & BF Unificados + AutoBall Suave Sem Paradinhas)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -65,9 +65,7 @@ end
 local CFG = {
     -- Hitbox & Alcance das Tools
     reach = 13,
-    bfReach = 9,
     headReach = 10,
-    bfEnabled = false,
     headEnabled = false,
     touchEnabled = false,
     sphereEnabled = false,
@@ -111,7 +109,7 @@ local CFG = {
     -- Timings & Teclas
     scanCooldown = 0.25,
     kickCooldown = 0.16,
-    stepCooldown = 0.08,
+    stepCooldown = 0.06,
     followCooldown = 0.16,
     catchCooldown = 0.16,
     diveCooldown = 0.60,
@@ -135,7 +133,6 @@ local State = {
     lastScan = 0,
     lastKick = 0,
     lastReachStep = 0,
-    lastBfStep = 0,
     lastHeadStep = 0,
     lastFollowMove = 0,
     lastCatch = 0,
@@ -160,7 +157,6 @@ local State = {
     toolConns = {}
 }
 
--- Apenas tools de acao do jogo (sem forcar Chute no botao direito)
 local TCS_ACTION_TOOLS = {
     Chute = true,
     Passe = true,
@@ -344,7 +340,6 @@ local function gentleBallImpulse(ball, vel, alpha)
     end)
 end
 
--- Dispara o Super Chute forte quando usa a tool Chute
 local function fireStrongKickOnBalls(maxDist)
     if not CFG.kickEnabled or CFG.kickPower <= 0 then return false end
     local now = tick()
@@ -388,7 +383,7 @@ local function hookToolActions(tool)
 
     local conn = tool.Activated:Connect(function()
         if tool.Name == "Chute" and CFG.kickEnabled then
-            fireStrongKickOnBalls(math.max(CFG.reach, CFG.bfReach, 14))
+            fireStrongKickOnBalls(math.max(CFG.reach, 14))
         end
     end)
     State.toolConns[tool] = conn
@@ -410,7 +405,6 @@ local function bindPlayerTools()
     end
 end
 
--- Aumenta o alcance das tools (Chute, Passe, Longo, Enfrentar, Drible) sem mexer em Humanoid
 local function stepToolsReach()
     if not CFG.touchEnabled then return end
     local now = tick()
@@ -438,35 +432,6 @@ local function stepToolsReach()
     end
 end
 
--- Alcance extra de tool para BF (sem mexer em Humanoid)
-local function stepBigfoot()
-    if not CFG.bfEnabled then return end
-    local now = tick()
-    if now - State.lastBfStep < CFG.stepCooldown then return end
-
-    local origin = getAnchorPos()
-    if not origin then return end
-
-    local tool = getEquippedActionTool()
-    if not tool then return end
-
-    local list = (#State.balls > 0) and State.balls or scanBalls(false)
-    local reachLimit = tonumber(CFG.bfReach) or 9
-
-    for _, ball in ipairs(list) do
-        if ball and ball.Parent and not ball.Anchored then
-            if (ball.Position - origin).Magnitude <= reachLimit then
-                State.lastBfStep = now
-                applyToolTouchOnly(ball, tool)
-                if tool.Name == "Chute" and CFG.kickEnabled then
-                    fireStrongKickOnBalls(reachLimit)
-                end
-            end
-        end
-    end
-end
-
--- Alcance extra de tool para cabecada (sem mexer em Humanoid)
 local function stepHead()
     if not CFG.headEnabled then return end
     local now = tick()
@@ -491,7 +456,7 @@ local function stepHead()
     end
 end
 
--- AutoBall bem disfarcado: puxada minima e curta, so quando a bola ja esta bem perto
+-- AutoBall bem fluido e suave: sem paradinhas secas no chao ou no ar, so uma leve acomodacao
 local function stepAutoBall()
     if not CFG.autoBallEnabled then return end
     local origin = getAnchorPos()
@@ -499,8 +464,9 @@ local function stepAutoBall()
 
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
     local aimDir = getAimDirection()
-    local softSpot = origin + (aimDir * 3.1)
-    local maxAssistDist = math.clamp(CFG.reach * 0.42, 3.8, 6.5)
+    local softSpot = origin + (aimDir * 3.0)
+    local maxAssistDist = math.clamp(CFG.reach * 0.45, 4.0, 7.0)
+    local dtFactor = math.clamp((State.dt or 0.016) * 60, 0.35, 1.5)
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
@@ -508,13 +474,17 @@ local function stepAutoBall()
             local flatDist = flatDelta.Magnitude
             local heightDiff = math.abs(ball.Position.Y - origin.Y)
 
-            if flatDist <= maxAssistDist and heightDiff <= 3.0 and flatDist > 2.2 then
+            if flatDist <= maxAssistDist and heightDiff <= 3.5 and flatDist > 2.3 then
                 local factor = math.clamp(CFG.magneticStrength / 140, 0.05, 0.45)
-                local gentleSpeed = math.clamp(flatDist * (0.9 + factor * 1.4), 2.5, 8.5)
                 local curVel = ball.AssemblyLinearVelocity
-                local targetVel = Vector3.new(flatDelta.Unit.X * gentleSpeed, curVel.Y, flatDelta.Unit.Z * gentleSpeed)
+                local gentlePull = flatDelta.Unit * math.clamp(flatDist * (0.75 + factor * 1.1), 1.8, 6.5)
+                local blendedVel = Vector3.new(
+                    curVel.X + (gentlePull.X - curVel.X) * (0.035 + factor * 0.035) * dtFactor,
+                    curVel.Y,
+                    curVel.Z + (gentlePull.Z - curVel.Z) * (0.035 + factor * 0.035) * dtFactor
+                )
                 pcall(function()
-                    ball.AssemblyLinearVelocity = curVel:Lerp(targetVel, 0.05 + factor * 0.05)
+                    ball.AssemblyLinearVelocity = blendedVel
                 end)
             end
         end
@@ -1251,7 +1221,7 @@ local function buildInterface()
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    -- Pagina 1: Hitbox (Tools TCS: Chute, Passe, Longo, Enfrentar, Drible)
+    -- Pagina 1: Hitbox (Sem duplicidade: Alcance Tools unificado + Head Tool)
     local tTouch = addToggle(pageHitbox, "Alcance Tools (TCS)", CFG.touchEnabled, function(v)
         CFG.touchEnabled = v
         if v then scanBalls(true) end
@@ -1259,13 +1229,6 @@ local function buildInterface()
     local sReach = addSlider(pageHitbox, "Alcance das Tools", 2, 30, CFG.reach, "studs", function(v)
         CFG.reach = v
         updateReachSphere()
-    end)
-    local tBf = addToggle(pageHitbox, "BF (Alcance Tool)", CFG.bfEnabled, function(v)
-        CFG.bfEnabled = v
-        if v then scanBalls(true) end
-    end)
-    local sBfReach = addSlider(pageHitbox, "Alcance BF", 2, 25, CFG.bfReach, "studs", function(v)
-        CFG.bfReach = v
     end)
     local tHead = addToggle(pageHitbox, "Head (Alcance Tool)", CFG.headEnabled, function(v)
         CFG.headEnabled = v
@@ -1276,7 +1239,7 @@ local function buildInterface()
     end)
 
     -- Pagina 2: Bola & Chute
-    local tAutoBall = addToggle(pageBall, "AutoBall (Disfarcado)", CFG.autoBallEnabled, function(v)
+    local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v)
         CFG.autoBallEnabled = v
         if v then scanBalls(true) end
     end)
@@ -1395,10 +1358,8 @@ local function buildInterface()
         applyFOV()
         updateReachSphere()
         updateFloatFollowButton()
-        tBf:Set(CFG.bfEnabled, true)
         tHead:Set(CFG.headEnabled, true)
         tTouch:Set(CFG.touchEnabled, true)
-        sBfReach:Set(CFG.bfReach, true)
         sHeadReach:Set(CFG.headReach, true)
         sReach:Set(CFG.reach, true)
         tAutoBall:Set(CFG.autoBallEnabled, true)
@@ -1606,7 +1567,6 @@ RunService.RenderStepped:Connect(function(delta)
         stepControlBall()
         stepTPBall()
         stepToolsReach()
-        stepBigfoot()
         stepHead()
         stepSpin()
         stepSkillMode()
@@ -1628,4 +1588,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.8", "Tools TCS, Super Chute na tool Chute e AutoBall mais disfarcado.", 3)
+notify("ZUNO HUB V3.8", "Hitbox sem duplicacao e AutoBall suave sem paradinhas.", 3)
