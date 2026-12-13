@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.8 (Teclas de Movimento Chute/Passe/Drible/Longo/Enfrentar + Botao Direito So Camera)
+    ZUNO HUB - V3.8 (Execucao Blindada + Botao Direito So Camera)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -10,43 +10,63 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
-local CoreGui = game:GetService("CoreGui")
 local StarterGui = game:GetService("StarterGui")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
 local function getGuiParent()
-    local playerGui = LocalPlayer and (LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10))
-    local ok, parentObj = pcall(function()
-        return CoreGui
+    local okCore, coreGui = pcall(function()
+        return game:GetService("CoreGui")
     end)
-    if ok and parentObj then
-        local canUseCore = pcall(function()
-            local probe = Instance.new("Frame")
-            probe.Parent = parentObj
-            probe:Destroy()
+    if okCore and coreGui then
+        local canUse = pcall(function()
+            local testFrame = Instance.new("Frame")
+            testFrame.Parent = coreGui
+            testFrame:Destroy()
         end)
-        if canUseCore then
-            return parentObj
+        if canUse then
+            return coreGui
         end
     end
-    return playerGui
+
+    if LocalPlayer then
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if pg then
+            return pg
+        end
+        local okWait, waited = pcall(function()
+            return LocalPlayer:WaitForChild("PlayerGui", 3)
+        end)
+        if okWait and waited then
+            return waited
+        end
+    end
+
+    return nil
 end
 
 local function attachGui(guiObj, preferredParent)
-    if not guiObj then return end
-    local ok = pcall(function()
-        guiObj.Parent = preferredParent
-    end)
-    if not ok or not guiObj.Parent then
-        local playerGui = LocalPlayer and (LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10))
-        if playerGui then
-            pcall(function()
-                guiObj.Parent = playerGui
-            end)
+    if not guiObj then return false end
+    local target = preferredParent or getGuiParent()
+    if target then
+        local ok = pcall(function()
+            guiObj.Parent = target
+        end)
+        if ok and guiObj.Parent then
+            return true
         end
     end
+    if LocalPlayer then
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if pg then
+            local ok2 = pcall(function()
+                guiObj.Parent = pg
+            end)
+            return ok2 and guiObj.Parent ~= nil
+        end
+    end
+    return false
 end
 
 local function notify(titleText, bodyText, durationSec)
@@ -122,7 +142,6 @@ for k, v in pairs(CFG) do
     DEFAULT_CFG[k] = v
 end
 
--- Teclas de acao/movimento (chute, passe, drible, longo, enfrentar, carrinho)
 local MOVE_ACTION_KEYS = {
     [Enum.KeyCode.F] = true,
     [Enum.KeyCode.R] = true,
@@ -194,7 +213,7 @@ local BALL_PARENT_NAMES = {
 -- 4. REFERENCIAS, TOOLS (INCLUINDO GK) E BOLAS
 -- ============================================================================
 local function refreshCharacter()
-    local char = LocalPlayer.Character
+    local char = LocalPlayer and LocalPlayer.Character
     State.character = char
     if char then
         State.hrp = char:FindFirstChild("HumanoidRootPart")
@@ -272,11 +291,13 @@ local function scanBalls(force)
     State.lastScan = now
 
     local found = {}
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if isValidBallPart(obj) then
-            table.insert(found, obj)
+    pcall(function()
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if isValidBallPart(obj) then
+                table.insert(found, obj)
+            end
         end
-    end
+    end)
     State.balls = found
     return State.balls
 end
@@ -287,6 +308,9 @@ local function getAnchorPos()
     end
     if State.hrp then
         return State.hrp.Position
+    end
+    if not Camera then
+        Camera = Workspace.CurrentCamera
     end
     if Camera then
         return Camera.CFrame.Position
@@ -320,19 +344,24 @@ local function getClosestTPS()
 
     local bestTps = nil
     local bestDist = math.huge
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if obj:IsA("BasePart") and obj.Name == "TPS" then
-            local d = (obj.Position - origin).Magnitude
-            if d < bestDist then
-                bestDist = d
-                bestTps = obj
+    pcall(function()
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and obj.Name == "TPS" then
+                local d = (obj.Position - origin).Magnitude
+                if d < bestDist then
+                    bestDist = d
+                    bestTps = obj
+                end
             end
         end
-    end
+    end)
     return bestTps
 end
 
 local function getAimDirection()
+    if not Camera then
+        Camera = Workspace.CurrentCamera
+    end
     if Camera then
         local lv = Camera.CFrame.LookVector
         local flat = Vector3.new(lv.X, 0, lv.Z)
@@ -354,7 +383,7 @@ end
 -- 5. ALCANCE DA TOOL/MOVIMENTO, HEAD E SUPER CHUTE
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
-    if not firetouchinterest or not ball or not part then return end
+    if type(firetouchinterest) ~= "function" or not ball or not part then return end
     pcall(function()
         firetouchinterest(ball, part, 0)
         firetouchinterest(ball, part, 1)
@@ -427,7 +456,6 @@ local function applyReachZoneToBalls(reachRange, isHeadZone)
             local dist = (ball.Position - refPos).Magnitude
             if dist <= maxR then
                 hitAny = true
-
                 if isHeadZone then
                     if headPart and headPart:IsA("BasePart") then
                         triggerTouchOnPart(ball, headPart)
@@ -535,26 +563,30 @@ local function hookToolActions(tool)
     if not tool or not tool:IsA("Tool") then return end
     if State.toolConns[tool] then return end
 
-    local conn = tool.Activated:Connect(function()
-        onPlayerActionTriggered()
+    pcall(function()
+        local conn = tool.Activated:Connect(function()
+            onPlayerActionTriggered()
+        end)
+        State.toolConns[tool] = conn
     end)
-    State.toolConns[tool] = conn
 end
 
 local function bindPlayerTools()
-    local backpack = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
-    if backpack then
-        for _, item in ipairs(backpack:GetChildren()) do
-            hookToolActions(item)
+    pcall(function()
+        local backpack = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
+        if backpack then
+            for _, item in ipairs(backpack:GetChildren()) do
+                hookToolActions(item)
+            end
+            backpack.ChildAdded:Connect(hookToolActions)
         end
-        backpack.ChildAdded:Connect(hookToolActions)
-    end
-    if State.character then
-        for _, item in ipairs(State.character:GetChildren()) do
-            hookToolActions(item)
+        if State.character then
+            for _, item in ipairs(State.character:GetChildren()) do
+                hookToolActions(item)
+            end
+            State.character.ChildAdded:Connect(hookToolActions)
         end
-        State.character.ChildAdded:Connect(hookToolActions)
-    end
+    end)
 end
 
 local function stepToolsReach()
@@ -585,7 +617,6 @@ local function stepHead()
     end
 end
 
--- AutoBall bem leve e controlado (sem puxar forte nem de longe)
 local function stepAutoBall()
     if not CFG.autoBallEnabled then return end
     local origin = getAnchorPos()
@@ -631,7 +662,7 @@ local function stepGkWindow()
 end
 
 -- ============================================================================
--- 6. AUTO SEGUIR (BF CORRIGIDO) E DEMAIS FUNCOES
+-- 6. AUTO SEGUIR E DEMAIS FUNCOES
 -- ============================================================================
 local function updateFloatFollowButton()
     local btn = State.uiReferences.floatBtn
@@ -698,7 +729,9 @@ local function teleportToClosestBall()
     if not State.hrp then return end
     local closest = getClosestBall()
     if closest then
-        State.hrp.CFrame = closest.CFrame * CFrame.new(0, 3, 0)
+        pcall(function()
+            State.hrp.CFrame = closest.CFrame * CFrame.new(0, 3, 0)
+        end)
     end
 end
 
@@ -734,7 +767,9 @@ local function stepSpin()
     if not State.hrp or not State.hrp.Parent then refreshCharacter() end
     if not State.hrp then return end
     State.spinAngle += (State.dt or 0.016) * CFG.spinSpeed * 2.5
-    State.hrp.CFrame = CFrame.new(State.hrp.Position) * CFrame.Angles(0, State.spinAngle, 0)
+    pcall(function()
+        State.hrp.CFrame = CFrame.new(State.hrp.Position) * CFrame.Angles(0, State.spinAngle, 0)
+    end)
 end
 
 local function stepSkillMode()
@@ -756,8 +791,10 @@ local function stepSkillMode()
         elseif State.skillPhase == 2 then offset = -State.hrp.CFrame.RightVector * s
         else offset = -State.hrp.CFrame.LookVector * s end
         local goalPos = State.hrp.Position + offset + Vector3.new(0, -1.3, 0)
-        closest.CFrame = CFrame.new(closest.Position:Lerp(goalPos, 0.25), closest.Position)
-        closest.AssemblyLinearVelocity = Vector3.zero
+        pcall(function()
+            closest.CFrame = CFrame.new(closest.Position:Lerp(goalPos, 0.25), closest.Position)
+            closest.AssemblyLinearVelocity = Vector3.zero
+        end)
     end
 end
 
@@ -778,7 +815,7 @@ local function startRGB()
         end
         State.rgbHue = (State.rgbHue + 0.6) % 360
         local col = Color3.fromHSV(State.rgbHue / 360, 1, 1)
-        local char = LocalPlayer.Character
+        local char = LocalPlayer and LocalPlayer.Character
         if char then
             for _, part in ipairs(char:GetDescendants()) do
                 if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
@@ -1012,16 +1049,22 @@ end
 -- ============================================================================
 local function buildInterface()
     local parentGui = getGuiParent()
-    local existingMain = parentGui and parentGui:FindFirstChild("ZUNO_HUB_V38_GUI")
-    if existingMain then existingMain:Destroy() end
-    local existingFloat = parentGui and parentGui:FindFirstChild("ZUNO_HUB_V38_FLOAT")
-    if existingFloat then existingFloat:Destroy() end
+    if not parentGui then return false end
+
+    pcall(function()
+        local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V38_GUI")
+        if existingMain then existingMain:Destroy() end
+        local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V38_FLOAT")
+        if existingFloat then existingFloat:Destroy() end
+    end)
 
     local screenGui = Instance.new("ScreenGui")
     screenGui.Name = "ZUNO_HUB_V38_GUI"
     screenGui.ResetOnSpawn = false
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    attachGui(screenGui, parentGui)
+    if not attachGui(screenGui, parentGui) then
+        return false
+    end
 
     local C_BG = Color3.fromRGB(16, 19, 27)
     local C_SIDE = Color3.fromRGB(22, 26, 36)
@@ -1304,7 +1347,6 @@ local function buildInterface()
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    -- Pagina 1: Hitbox
     local tTouch = addToggle(pageHitbox, "Alcance Tools (Todas Incl. GK)", CFG.touchEnabled, function(v)
         CFG.touchEnabled = v
         if v then scanBalls(true) end
@@ -1321,7 +1363,6 @@ local function buildInterface()
         CFG.headReach = v
     end)
 
-    -- Pagina 2: Bola & Chute
     local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v)
         CFG.autoBallEnabled = v
         if v then scanBalls(true) end
@@ -1359,7 +1400,6 @@ local function buildInterface()
         teleportToClosestBall()
     end)
 
-    -- Pagina 3: Goleiros
     local tAutoCatch = addToggle(pageGK, "AutoCatch (Na Tool GK)", CFG.autoCatchEnabled, function(v)
         CFG.autoCatchEnabled = v
         if v then scanBalls(true) end
@@ -1384,7 +1424,6 @@ local function buildInterface()
         CFG.diveUpForce = v
     end)
 
-    -- Pagina 4: Visual & TPS
     addToggle(pageVisual, "Mostrar Esfera Reach", CFG.sphereEnabled, function(v)
         CFG.sphereEnabled = v
         updateReachSphere()
@@ -1463,7 +1502,6 @@ local function buildInterface()
         notify("ZUNO HUB", "Configuracoes resetadas.", 2)
     end)
 
-    -- Pagina 5: Espectar
     local specBox = Instance.new("Frame")
     specBox.Size = UDim2.new(1, -8, 0, 180)
     specBox.BackgroundColor3 = C_CARD
@@ -1513,7 +1551,6 @@ local function buildInterface()
     addButton(pageSpec, "Parar de Espectar", stopSpectate)
     rebuildPlayerList()
 
-    -- Bolha de abrir/fechar
     local bubble = Instance.new("TextButton")
     bubble.Name = "ZUNO_Bubble"
     bubble.Size = UDim2.new(0, 48, 0, 48)
@@ -1550,7 +1587,6 @@ local function buildInterface()
         end
     end)
 
-    -- Botao flutuante SEGUIR
     local floatGui = Instance.new("ScreenGui")
     floatGui.Name = "ZUNO_HUB_V38_FLOAT"
     floatGui.ResetOnSpawn = false
@@ -1619,25 +1655,34 @@ local function buildInterface()
             end
         end
     end)
+
+    return true
 end
 
 -- ============================================================================
 -- 8. INICIALIZACAO E LOOPS
 -- ============================================================================
-refreshCharacter()
-bindPlayerTools()
-buildInterface()
-updateReachSphere()
-scanBalls(true)
-
-LocalPlayer.CharacterAdded:Connect(function()
-    task.wait(0.4)
-    refreshCharacter()
-    bindPlayerTools()
-    if CFG.rgbEnabled then
-        startRGB()
-    end
+pcall(refreshCharacter)
+pcall(bindPlayerTools)
+local uiOk = false
+pcall(function()
+    uiOk = buildInterface()
 end)
+pcall(updateReachSphere)
+pcall(function()
+    scanBalls(true)
+end)
+
+if LocalPlayer then
+    LocalPlayer.CharacterAdded:Connect(function()
+        task.wait(0.4)
+        pcall(refreshCharacter)
+        pcall(bindPlayerTools)
+        if CFG.rgbEnabled then
+            pcall(startRGB)
+        end
+    end)
+end
 
 RunService.RenderStepped:Connect(function(delta)
     State.dt = delta or 0.016
@@ -1680,4 +1725,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.8", "Teclas de movimento ativas e botao direito so camera.", 3)
+notify("ZUNO HUB V3.8", uiOk and "Hub carregado com sucesso!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
