@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.8 (Sem Humanoid + Alcance Real na Bola via Zona da Tool/Head)
+    ZUNO HUB - V3.8 (Sem TP Estranho na Bola + Reach Ajustavel + Super Chute Corrigido)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -65,16 +65,16 @@ end
 -- ============================================================================
 local CFG = {
     -- Hitbox & Alcance das Tools (Inclui GK)
-    reach = 20,
-    headReach = 16,
+    reach = 18,
+    headReach = 14,
     headEnabled = false,
     touchEnabled = false,
     sphereEnabled = false,
 
     -- Bola & Chute
     kickEnabled = false,
-    kickPower = 5,
-    superKickMult = 1.25,
+    kickPower = 6,
+    superKickMult = 1.35,
     autoBallEnabled = false,
     magneticStrength = 35,
     autoFollowEnabled = false,
@@ -86,10 +86,10 @@ local CFG = {
 
     -- Goleiros (So agem quando a tool de GK e ativada)
     autoCatchEnabled = false,
-    catchReach = 20,
+    catchReach = 18,
     catchPower = 5,
     autoDiveEnabled = false,
-    diveReach = 22,
+    diveReach = 20,
     diveSpeed = 42,
     diveUpForce = 11,
 
@@ -109,8 +109,8 @@ local CFG = {
 
     -- Timings & Teclas
     scanCooldown = 0.25,
-    kickCooldown = 0.16,
-    stepCooldown = 0.03,
+    kickCooldown = 0.14,
+    stepCooldown = 0.035,
     followCooldown = 0.16,
     catchCooldown = 0.16,
     diveCooldown = 0.55,
@@ -202,6 +202,13 @@ local function isGkTool(tool)
         or string.find(n, "defes", 1, true) ~= nil
         or string.find(n, "luva", 1, true) ~= nil
         or string.find(n, "agar", 1, true) ~= nil
+end
+
+local function isKickTool(tool)
+    if not tool or not tool:IsA("Tool") then return false end
+    if tool.Name == "Chute" then return true end
+    local n = string.lower(tool.Name)
+    return string.find(n, "chut", 1, true) ~= nil or string.find(n, "shoot", 1, true) ~= nil
 end
 
 local function isAnyPlayerTool(tool)
@@ -336,7 +343,7 @@ local function getAimDirection()
 end
 
 -- ============================================================================
--- 5. ALCANCE REAL NA BOLA PELA ZONA DA TOOL/HEAD + SUPER CHUTE + GK SOB COMANDO
+-- 5. ALCANCE SEM TELETRANSPORTE + SUPER CHUTE CORRIGIDO + GK SOB COMANDO
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
     if not firetouchinterest or not ball or not part then return end
@@ -376,7 +383,57 @@ local function fireGameActionRemotes(tool, ball, aimDir)
     end
 end
 
--- Aproxima a bola para a zona util da tool quando ela entra no raio configurado e dispara o toque
+local function gentleBallImpulse(ball, vel, alpha)
+    if not ball or not ball.Parent or ball.Anchored then return end
+    pcall(function()
+        ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity:Lerp(vel, alpha or 0.45)
+    end)
+end
+
+local function fireStrongKickOnBalls(maxDist)
+    if not CFG.kickEnabled or CFG.kickPower <= 0 then return false end
+    local now = tick()
+    if now - State.lastKick < CFG.kickCooldown then return false end
+
+    local origin = getAnchorPos()
+    if not origin then return false end
+
+    local tool = getEquippedTool()
+    if not isKickTool(tool) then return false end
+
+    local list = (#State.balls > 0) and State.balls or scanBalls(true)
+    local aimDir = getAimDirection()
+    local mult = (CFG.kickPower / 10) * CFG.superKickMult
+    local horizSpeed = math.clamp(72 + (CFG.kickPower * 16) * mult, 72, 210)
+    local upSpeed = math.clamp(10 + (CFG.kickPower * 3.8) * mult, 10, 44)
+    local kickRange = math.max(maxDist or CFG.reach, 12)
+    local hitAny = false
+
+    for _, ball in ipairs(list) do
+        if ball and ball.Parent and not ball.Anchored then
+            if (ball.Position - origin).Magnitude <= kickRange then
+                hitAny = true
+                for _, tp in ipairs(getToolParts(tool)) do
+                    if tp and tp.Parent then triggerTouchOnPart(ball, tp) end
+                end
+                if State.hrp and State.hrp.Parent then
+                    triggerTouchOnPart(ball, State.hrp)
+                end
+                fireGameActionRemotes(tool, ball, aimDir)
+                pcall(function()
+                    ball.AssemblyLinearVelocity = Vector3.new(aimDir.X * horizSpeed, upSpeed, aimDir.Z * horizSpeed)
+                end)
+            end
+        end
+    end
+
+    if hitAny then
+        State.lastKick = now
+    end
+    return hitAny
+end
+
+-- Alcance puro por raio + toque + velocidade suave (sem mexer em ball.CFrame)
 local function applyReachZoneToBalls(reachRange, isHeadZone, includeActionImpulse)
     local origin = getAnchorPos()
     if not origin then return false end
@@ -384,26 +441,18 @@ local function applyReachZoneToBalls(reachRange, isHeadZone, includeActionImpuls
     local tool = getEquippedTool()
     if not isAnyPlayerTool(tool) then return false end
 
-    local maxR = tonumber(reachRange) or CFG.reach
+    local maxR = math.max(tonumber(reachRange) or CFG.reach, 1)
     local list = (#State.balls > 0) and State.balls or scanBalls(true)
     local toolParts = getToolParts(tool)
     local aimDir = getAimDirection()
-    local zoneCenter = origin + (aimDir * 2.6) + (isHeadZone and Vector3.new(0, 1.4, 0) or Vector3.new(0, -0.5, 0))
     local hitAny = false
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
-            local dist = (ball.Position - origin).Magnitude
+            local toBall = ball.Position - origin
+            local dist = toBall.Magnitude
             if dist <= maxR then
                 hitAny = true
-
-                if dist > 3.2 then
-                    local pullAlpha = math.clamp((State.dt or 0.016) * 18, 0.12, 0.45)
-                    pcall(function()
-                        local targetPos = zoneCenter:Lerp(ball.Position, 0.35)
-                        ball.CFrame = CFrame.new(ball.Position:Lerp(targetPos, pullAlpha))
-                    end)
-                end
 
                 for _, tp in ipairs(toolParts) do
                     if tp and tp.Parent then
@@ -424,10 +473,20 @@ local function applyReachZoneToBalls(reachRange, isHeadZone, includeActionImpuls
                     end
                 end
 
+                if dist > 3.0 and not isKickTool(tool) and not isGkTool(tool) then
+                    local flatDir = Vector3.new(-toBall.X, 0, -toBall.Z)
+                    if flatDir.Magnitude > 0.05 then
+                        local pullSpeed = math.clamp(dist * 1.4, 4, 24)
+                        gentleBallImpulse(ball, Vector3.new(flatDir.Unit.X * pullSpeed, ball.AssemblyLinearVelocity.Y, flatDir.Unit.Z * pullSpeed), 0.25)
+                    end
+                end
+
                 if includeActionImpulse then
                     fireGameActionRemotes(tool, ball, aimDir)
-                    if tool.Name ~= "Chute" and not isGkTool(tool) then
-                        local speed = (tool.Name == "Longo") and 85 or ((tool.Name == "Passe") and 58 or 42)
+                    if isKickTool(tool) and CFG.kickEnabled then
+                        fireStrongKickOnBalls(maxR)
+                    elseif not isGkTool(tool) then
+                        local speed = (tool.Name == "Longo") and 88 or ((tool.Name == "Passe") and 60 or 42)
                         local yVel = (tool.Name == "Longo") and 18 or 5
                         pcall(function()
                             ball.AssemblyLinearVelocity = Vector3.new(aimDir.X * speed, yVel, aimDir.Z * speed)
@@ -438,51 +497,6 @@ local function applyReachZoneToBalls(reachRange, isHeadZone, includeActionImpuls
         end
     end
 
-    return hitAny
-end
-
-local function gentleBallImpulse(ball, vel, alpha)
-    if not ball or not ball.Parent or ball.Anchored then return end
-    pcall(function()
-        ball.AssemblyLinearVelocity = ball.AssemblyLinearVelocity:Lerp(vel, alpha or 0.45)
-    end)
-end
-
-local function fireStrongKickOnBalls(maxDist)
-    if not CFG.kickEnabled or CFG.kickPower <= 0 then return false end
-    local now = tick()
-    if now - State.lastKick < CFG.kickCooldown then return false end
-
-    local origin = getAnchorPos()
-    if not origin then return false end
-
-    local tool = getEquippedTool()
-    if not tool or tool.Name ~= "Chute" then return false end
-
-    local list = (#State.balls > 0) and State.balls or scanBalls(true)
-    local aimDir = getAimDirection()
-    local mult = (CFG.kickPower / 10) * CFG.superKickMult
-    local horizSpeed = math.clamp(58 + (CFG.kickPower * 14) * mult, 58, 175)
-    local upSpeed = math.clamp(8 + (CFG.kickPower * 3.2) * mult, 8, 36)
-    local kickRange = math.max(maxDist or CFG.reach, 12)
-    local hitAny = false
-
-    for _, ball in ipairs(list) do
-        if ball and ball.Parent and not ball.Anchored then
-            if (ball.Position - origin).Magnitude <= kickRange then
-                hitAny = true
-                applyReachZoneToBalls(kickRange, false, false)
-                fireGameActionRemotes(tool, ball, aimDir)
-                pcall(function()
-                    ball.AssemblyLinearVelocity = Vector3.new(aimDir.X * horizSpeed, upSpeed, aimDir.Z * horizSpeed)
-                end)
-            end
-        end
-    end
-
-    if hitAny then
-        State.lastKick = now
-    end
     return hitAny
 end
 
@@ -552,6 +566,10 @@ local function onPlayerActionTriggered()
         triggerGkActionForTool(tool)
     end
 
+    if isKickTool(tool) and CFG.kickEnabled then
+        fireStrongKickOnBalls(math.max(CFG.reach, 16))
+    end
+
     if CFG.touchEnabled then
         local rLim = isGkTool(tool) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or CFG.reach
         applyReachZoneToBalls(rLim, false, true)
@@ -559,10 +577,6 @@ local function onPlayerActionTriggered()
 
     if CFG.headEnabled then
         applyReachZoneToBalls(CFG.headReach, true, true)
-    end
-
-    if tool.Name == "Chute" and CFG.kickEnabled then
-        fireStrongKickOnBalls(math.max(CFG.reach, 14))
     end
 end
 
@@ -600,12 +614,12 @@ local function stepToolsReach()
     local tool = getEquippedTool()
     if not isAnyPlayerTool(tool) then return end
 
-    local reachLimit = isGkTool(tool) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 20)
+    local reachLimit = isGkTool(tool) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 18)
     local isPulsingAction = (now - State.lastActionPulse) <= 0.35
 
     if applyReachZoneToBalls(reachLimit, false, isPulsingAction) then
         State.lastReachStep = now
-        if tool.Name == "Chute" and CFG.kickEnabled then
+        if isKickTool(tool) and CFG.kickEnabled and isPulsingAction then
             fireStrongKickOnBalls(reachLimit)
         end
     end
@@ -619,7 +633,7 @@ local function stepHead()
     local tool = getEquippedTool()
     if not isAnyPlayerTool(tool) then return end
 
-    local reachLimit = tonumber(CFG.headReach) or 16
+    local reachLimit = tonumber(CFG.headReach) or 14
     if applyReachZoneToBalls(reachLimit, true, (now - State.lastActionPulse) <= 0.25) then
         State.lastHeadStep = now
     end
@@ -1126,6 +1140,7 @@ local function buildInterface()
 
     local sidebar = Instance.new("Frame")
     sidebar.Size = UDim2.new(0, 145, 1, -44)
+    sidebar.Position = UDim2.new(0, 0, 0, 45, 1, -44)
     sidebar.Position = UDim2.new(0, 0, 0, 44)
     sidebar.BackgroundColor3 = C_SIDE
     sidebar.BorderSizePixel = 0
@@ -1709,4 +1724,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.8", "Sem Humanoid e com alcance ativo na zona das tools.", 3)
+notify("ZUNO HUB V3.8", "Sem TP na bola, reach ajustavel e Super Chute corrigido.", 3)
