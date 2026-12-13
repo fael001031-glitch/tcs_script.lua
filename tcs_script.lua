@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.8 (Alcance Real na Acao/Input das Tools TCS + AutoBall Suave)
+    ZUNO HUB - V3.8 (Alcance Real por Hitbox/Evento no TCS)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -10,6 +10,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CoreGui = game:GetService("CoreGui")
 local StarterGui = game:GetService("StarterGui")
 
@@ -64,8 +65,8 @@ end
 -- ============================================================================
 local CFG = {
     -- Hitbox & Alcance das Tools (Inclui GK)
-    reach = 18,
-    headReach = 14,
+    reach = 20,
+    headReach = 16,
     headEnabled = false,
     touchEnabled = false,
     sphereEnabled = false,
@@ -85,10 +86,10 @@ local CFG = {
 
     -- Goleiros (So agem quando a tool de GK e ativada)
     autoCatchEnabled = false,
-    catchReach = 18,
+    catchReach = 20,
     catchPower = 5,
     autoDiveEnabled = false,
-    diveReach = 20,
+    diveReach = 22,
     diveSpeed = 42,
     diveUpForce = 11,
 
@@ -338,7 +339,7 @@ local function getAimDirection()
 end
 
 -- ============================================================================
--- 5. ALCANCE REAL NA ACAO DAS TOOLS (INCL. GK), SUPER CHUTE E AUTOBALL
+-- 5. ALCANCE REAL POR TOQUE, HITBOX E EVENTOS DO JOGO
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
     if not firetouchinterest or not ball or not part then return end
@@ -348,7 +349,36 @@ local function triggerTouchOnPart(ball, part)
     end)
 end
 
--- Aplica toque real usando as partes da tool e o corpo do jogador dentro do raio configurado
+local function fireGameActionRemotes(tool, ball, aimDir)
+    if not tool or not ball then return end
+    local toolLower = string.lower(tool.Name)
+    local containers = {ReplicatedStorage, Workspace, LocalPlayer}
+    for _, container in ipairs(containers) do
+        if container then
+            for _, desc in ipairs(container:GetDescendants()) do
+                if desc:IsA("RemoteEvent") then
+                    local n = string.lower(desc.Name)
+                    if string.find(n, toolLower, 1, true)
+                        or string.find(n, "kick", 1, true)
+                        or string.find(n, "pass", 1, true)
+                        or string.find(n, "touch", 1, true)
+                        or string.find(n, "ball", 1, true)
+                        or string.find(n, "hit", 1, true)
+                        or string.find(n, "gk", 1, true)
+                        or string.find(n, "catch", 1, true)
+                        or string.find(n, "dive", 1, true) then
+                        pcall(function()
+                            desc:FireServer(ball, aimDir)
+                            desc:FireServer(ball)
+                            desc:FireServer(tool.Name, ball, aimDir)
+                        end)
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function pulseToolReachOnBalls(reachRange, includeActionImpulse)
     local origin = getAnchorPos()
     if not origin then return false end
@@ -370,24 +400,7 @@ local function pulseToolReachOnBalls(reachRange, includeActionImpulse)
 
                 for _, tp in ipairs(toolParts) do
                     if tp and tp.Parent then
-                        pcall(function()
-                            local origSize = tp.Size
-                            local origCF = tp.CFrame
-                            local origCanCollide = tp.CanCollide
-                            local origMassless = tp.Massless
-
-                            tp.CanCollide = false
-                            tp.Massless = true
-                            tp.Size = Vector3.new(maxR, maxR, maxR)
-                            tp.CFrame = CFrame.new(ball.Position)
-
-                            triggerTouchOnPart(ball, tp)
-
-                            tp.Size = origSize
-                            tp.CFrame = origCF
-                            tp.CanCollide = origCanCollide
-                            tp.Massless = origMassless
-                        end)
+                        triggerTouchOnPart(ball, tp)
                     end
                 end
 
@@ -395,12 +408,22 @@ local function pulseToolReachOnBalls(reachRange, includeActionImpulse)
                     triggerTouchOnPart(ball, State.hrp)
                 end
 
-                if includeActionImpulse and tool.Name ~= "Chute" and not isGkTool(tool) then
-                    local speed = (tool.Name == "Longo") and 82 or ((tool.Name == "Passe") and 56 or 38)
-                    local yVel = (tool.Name == "Longo") and 18 or 5
-                    pcall(function()
-                        ball.AssemblyLinearVelocity = Vector3.new(aimDir.X * speed, yVel, aimDir.Z * speed)
-                    end)
+                if State.character then
+                    local rFoot = State.character:FindFirstChild("RightFoot") or State.character:FindFirstChild("Right Leg")
+                    local lFoot = State.character:FindFirstChild("LeftFoot") or State.character:FindFirstChild("Left Leg")
+                    if rFoot and rFoot:IsA("BasePart") then triggerTouchOnPart(ball, rFoot) end
+                    if lFoot and lFoot:IsA("BasePart") then triggerTouchOnPart(ball, lFoot) end
+                end
+
+                if includeActionImpulse then
+                    fireGameActionRemotes(tool, ball, aimDir)
+                    if tool.Name ~= "Chute" and not isGkTool(tool) then
+                        local speed = (tool.Name == "Longo") and 85 or ((tool.Name == "Passe") and 58 or 40)
+                        local yVel = (tool.Name == "Longo") and 18 or 5
+                        pcall(function()
+                            ball.AssemblyLinearVelocity = Vector3.new(aimDir.X * speed, yVel, aimDir.Z * speed)
+                        end)
+                    end
                 end
             end
         end
@@ -440,6 +463,7 @@ local function fireStrongKickOnBalls(maxDist)
             if (ball.Position - origin).Magnitude <= kickRange then
                 hitAny = true
                 pulseToolReachOnBalls(kickRange, false)
+                fireGameActionRemotes(tool, ball, aimDir)
                 pcall(function()
                     ball.AssemblyLinearVelocity = Vector3.new(aimDir.X * horizSpeed, upSpeed, aimDir.Z * horizSpeed)
                 end)
@@ -472,6 +496,7 @@ local function triggerGkActionForTool(tool)
                 if (ball.Position - origin).Magnitude <= rCatch then
                     State.lastCatch = tick()
                     pulseToolReachOnBalls(rCatch, false)
+                    fireGameActionRemotes(tool, ball, aimDir)
                     local toCatch = catchPos - ball.Position
                     local speed = math.clamp(18 + (CFG.catchPower * 6), 18, 75)
                     local vel = (toCatch.Magnitude > 0.1) and (toCatch.Unit * speed) or Vector3.zero
@@ -489,6 +514,7 @@ local function triggerGkActionForTool(tool)
                 local dist = toBall.Magnitude
                 if dist <= rDive then
                     pulseToolReachOnBalls(rDive, false)
+                    fireGameActionRemotes(tool, ball, aimDir)
                     if dist > 2.2 then
                         State.lastDive = tick()
                         local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
@@ -561,8 +587,8 @@ local function stepToolsReach()
     local tool = getEquippedTool()
     if not isAnyPlayerTool(tool) then return end
 
-    local reachLimit = isGkTool(tool) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 18)
-    local isPulsingAction = (now - State.lastActionPulse) <= 0.30
+    local reachLimit = isGkTool(tool) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 20)
+    local isPulsingAction = (now - State.lastActionPulse) <= 0.35
 
     if pulseToolReachOnBalls(reachLimit, isPulsingAction) then
         State.lastReachStep = now
@@ -580,7 +606,7 @@ local function stepHead()
     local tool = getEquippedTool()
     if not isAnyPlayerTool(tool) then return end
 
-    local reachLimit = tonumber(CFG.headReach) or 14
+    local reachLimit = tonumber(CFG.headReach) or 16
     if pulseToolReachOnBalls(reachLimit, (now - State.lastActionPulse) <= 0.25) then
         State.lastHeadStep = now
     end
@@ -1665,4 +1691,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.8", "Alcance disparado no clique/acao das tools TCS.", 3)
+notify("ZUNO HUB V3.8", "Alcance por toque, pernas e eventos do TCS atualizado.", 3)
