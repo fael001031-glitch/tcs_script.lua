@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.8 (Execucao Blindada + Botao Direito So Camera)
+    ZUNO HUB - V3.8 (Hotbar 1-7 + Teclas de Movimento + BF + Head + Super Chute + Botao Direito So Camera)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -83,7 +83,7 @@ end
 -- 2. CONFIGURACOES
 -- ============================================================================
 local CFG = {
-    -- Hitbox & Alcance das Tools (Inclui GK)
+    -- Hitbox & Alcance das Tools / Movimentos (Inclui GK)
     reach = 18,
     headReach = 14,
     headEnabled = false,
@@ -103,7 +103,7 @@ local CFG = {
     controlSpeed = 40,
     trainingMode = false,
 
-    -- Goleiros (So agem quando a tool de GK e ativada)
+    -- Goleiros (So agem quando a tool/slot de GK e ativada)
     autoCatchEnabled = false,
     catchReach = 18,
     catchPower = 5,
@@ -142,7 +142,15 @@ for k, v in pairs(CFG) do
     DEFAULT_CFG[k] = v
 end
 
+-- Hotbar 1-7 (Chute, Passe, Longo, Enfrentar, Drible, Goleiro, Lateral) + teclas extras
 local MOVE_ACTION_KEYS = {
+    [Enum.KeyCode.One] = true,
+    [Enum.KeyCode.Two] = true,
+    [Enum.KeyCode.Three] = true,
+    [Enum.KeyCode.Four] = true,
+    [Enum.KeyCode.Five] = true,
+    [Enum.KeyCode.Six] = true,
+    [Enum.KeyCode.Seven] = true,
     [Enum.KeyCode.F] = true,
     [Enum.KeyCode.R] = true,
     [Enum.KeyCode.C] = true,
@@ -197,7 +205,8 @@ local NON_GK_ACTION_TOOLS = {
     Longo = true,
     Enfrentar = true,
     Carrinho = true,
-    Drible = true
+    Drible = true,
+    Lateral = true
 }
 
 local BALL_NAMES = {
