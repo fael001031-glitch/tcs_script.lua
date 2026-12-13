@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.8 (Sem Mensagem de Bola Personalizada + Menos Bugadinhas + Head Ajustado)
+    ZUNO HUB - V3.8 (Botao Direito So Camera + Sem Mensagem de Bola Personalizada)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -342,7 +342,7 @@ local function getAimDirection()
 end
 
 -- ============================================================================
--- 5. ALCANCE DA TOOL E HEAD LIMPO (SEM REMOTES DE BOLA PERSONALIZADA)
+-- 5. ALCANCE DA TOOL E HEAD LIMPO + SUPER CHUTE + GK SOB COMANDO
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
     if not firetouchinterest or not ball or not part then return end
@@ -401,7 +401,6 @@ local function fireStrongKickOnBalls(maxDist)
     return hitAny
 end
 
--- Dispara o toque apenas na zona escolhida (tool ou head) dentro da distancia configurada
 local function applyReachZoneToBalls(reachRange, isHeadZone, onActionTrigger)
     local origin = getAnchorPos()
     if not origin then return false end
@@ -585,7 +584,6 @@ local function stepHead()
     end
 end
 
--- AutoBall bem leve e controlado (sem puxar forte nem de longe)
 local function stepAutoBall()
     if not CFG.autoBallEnabled then return end
     local origin = getAnchorPos()
@@ -1671,4 +1669,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.8", "Sem mensagem de bola personalizada e menos bugadinhas.", 3)
+notify("ZUNO HUB V3.8", "Botao direito so para camera e acao apenas no esquerdo.", 3)
