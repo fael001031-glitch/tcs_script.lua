@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.8 (Sem TP Estranho na Bola + Reach Ajustavel + Super Chute Corrigido)
+    ZUNO HUB - V3.8 (AutoBall Leve + Alcance da Tool Ajustado pela Distancia)
     Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
 ]]
 
@@ -76,7 +76,7 @@ local CFG = {
     kickPower = 6,
     superKickMult = 1.35,
     autoBallEnabled = false,
-    magneticStrength = 35,
+    magneticStrength = 20,
     autoFollowEnabled = false,
     followStopDist = 3.5,
     tpBallEnabled = false,
@@ -110,7 +110,7 @@ local CFG = {
     -- Timings & Teclas
     scanCooldown = 0.25,
     kickCooldown = 0.14,
-    stepCooldown = 0.035,
+    stepCooldown = 0.05,
     followCooldown = 0.16,
     catchCooldown = 0.16,
     diveCooldown = 0.55,
@@ -343,7 +343,7 @@ local function getAimDirection()
 end
 
 -- ============================================================================
--- 5. ALCANCE SEM TELETRANSPORTE + SUPER CHUTE CORRIGIDO + GK SOB COMANDO
+-- 5. ALCANCE DA TOOL POR DISTANCIA + SUPER CHUTE + GK SOB COMANDO
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
     if not firetouchinterest or not ball or not part then return end
@@ -406,7 +406,7 @@ local function fireStrongKickOnBalls(maxDist)
     local mult = (CFG.kickPower / 10) * CFG.superKickMult
     local horizSpeed = math.clamp(72 + (CFG.kickPower * 16) * mult, 72, 210)
     local upSpeed = math.clamp(10 + (CFG.kickPower * 3.8) * mult, 10, 44)
-    local kickRange = math.max(maxDist or CFG.reach, 12)
+    local kickRange = math.max(maxDist or CFG.reach, 2)
     local hitAny = false
 
     for _, ball in ipairs(list) do
@@ -433,8 +433,8 @@ local function fireStrongKickOnBalls(maxDist)
     return hitAny
 end
 
--- Alcance puro por raio + toque + velocidade suave (sem mexer em ball.CFrame)
-local function applyReachZoneToBalls(reachRange, isHeadZone, includeActionImpulse)
+-- Dispara o toque da tool e partes no raio configurado sem puxar nem empurrar a bola
+local function applyReachZoneToBalls(reachRange, isHeadZone, triggerActionRemotes)
     local origin = getAnchorPos()
     if not origin then return false end
 
@@ -449,8 +449,7 @@ local function applyReachZoneToBalls(reachRange, isHeadZone, includeActionImpuls
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
-            local toBall = ball.Position - origin
-            local dist = toBall.Magnitude
+            local dist = (ball.Position - origin).Magnitude
             if dist <= maxR then
                 hitAny = true
 
@@ -473,25 +472,8 @@ local function applyReachZoneToBalls(reachRange, isHeadZone, includeActionImpuls
                     end
                 end
 
-                if dist > 3.0 and not isKickTool(tool) and not isGkTool(tool) then
-                    local flatDir = Vector3.new(-toBall.X, 0, -toBall.Z)
-                    if flatDir.Magnitude > 0.05 then
-                        local pullSpeed = math.clamp(dist * 1.4, 4, 24)
-                        gentleBallImpulse(ball, Vector3.new(flatDir.Unit.X * pullSpeed, ball.AssemblyLinearVelocity.Y, flatDir.Unit.Z * pullSpeed), 0.25)
-                    end
-                end
-
-                if includeActionImpulse then
+                if triggerActionRemotes then
                     fireGameActionRemotes(tool, ball, aimDir)
-                    if isKickTool(tool) and CFG.kickEnabled then
-                        fireStrongKickOnBalls(maxR)
-                    elseif not isGkTool(tool) then
-                        local speed = (tool.Name == "Longo") and 88 or ((tool.Name == "Passe") and 60 or 42)
-                        local yVel = (tool.Name == "Longo") and 18 or 5
-                        pcall(function()
-                            ball.AssemblyLinearVelocity = Vector3.new(aimDir.X * speed, yVel, aimDir.Z * speed)
-                        end)
-                    end
                 end
             end
         end
@@ -566,10 +548,6 @@ local function onPlayerActionTriggered()
         triggerGkActionForTool(tool)
     end
 
-    if isKickTool(tool) and CFG.kickEnabled then
-        fireStrongKickOnBalls(math.max(CFG.reach, 16))
-    end
-
     if CFG.touchEnabled then
         local rLim = isGkTool(tool) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or CFG.reach
         applyReachZoneToBalls(rLim, false, true)
@@ -577,6 +555,10 @@ local function onPlayerActionTriggered()
 
     if CFG.headEnabled then
         applyReachZoneToBalls(CFG.headReach, true, true)
+    end
+
+    if isKickTool(tool) and CFG.kickEnabled then
+        fireStrongKickOnBalls(CFG.reach)
     end
 end
 
@@ -615,7 +597,7 @@ local function stepToolsReach()
     if not isAnyPlayerTool(tool) then return end
 
     local reachLimit = isGkTool(tool) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 18)
-    local isPulsingAction = (now - State.lastActionPulse) <= 0.35
+    local isPulsingAction = (now - State.lastActionPulse) <= 0.22
 
     if applyReachZoneToBalls(reachLimit, false, isPulsingAction) then
         State.lastReachStep = now
@@ -634,11 +616,12 @@ local function stepHead()
     if not isAnyPlayerTool(tool) then return end
 
     local reachLimit = tonumber(CFG.headReach) or 14
-    if applyReachZoneToBalls(reachLimit, true, (now - State.lastActionPulse) <= 0.25) then
+    if applyReachZoneToBalls(reachLimit, true, (now - State.lastActionPulse) <= 0.22) then
         State.lastHeadStep = now
     end
 end
 
+-- AutoBall bem leve e controlado (sem puxar forte nem de longe)
 local function stepAutoBall()
     if not CFG.autoBallEnabled then return end
     local origin = getAnchorPos()
@@ -646,9 +629,9 @@ local function stepAutoBall()
 
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
     local aimDir = getAimDirection()
-    local softSpot = origin + (aimDir * 3.0)
-    local maxAssistDist = math.clamp(CFG.reach * 0.45, 4.0, 7.0)
-    local dtFactor = math.clamp((State.dt or 0.016) * 60, 0.35, 1.5)
+    local softSpot = origin + (aimDir * 2.6)
+    local maxAssistDist = 4.2
+    local minAssistDist = 2.4
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
@@ -656,14 +639,15 @@ local function stepAutoBall()
             local flatDist = flatDelta.Magnitude
             local heightDiff = math.abs(ball.Position.Y - origin.Y)
 
-            if flatDist <= maxAssistDist and heightDiff <= 3.5 and flatDist > 2.3 then
-                local factor = math.clamp(CFG.magneticStrength / 140, 0.05, 0.45)
+            if flatDist <= maxAssistDist and flatDist > minAssistDist and heightDiff <= 2.5 then
+                local strengthScale = math.clamp(CFG.magneticStrength / 240, 0.015, 0.08)
                 local curVel = ball.AssemblyLinearVelocity
-                local gentlePull = flatDelta.Unit * math.clamp(flatDist * (0.75 + factor * 1.1), 1.8, 6.5)
+                local desiredSpeed = math.clamp(flatDist * 0.85, 1.2, 3.2)
+                local desiredVel = flatDelta.Unit * desiredSpeed
                 local blendedVel = Vector3.new(
-                    curVel.X + (gentlePull.X - curVel.X) * (0.035 + factor * 0.035) * dtFactor,
+                    curVel.X + (desiredVel.X - curVel.X) * strengthScale,
                     curVel.Y,
-                    curVel.Z + (gentlePull.Z - curVel.Z) * (0.035 + factor * 0.035) * dtFactor
+                    curVel.Z + (desiredVel.Z - curVel.Z) * strengthScale
                 )
                 pcall(function()
                     ball.AssemblyLinearVelocity = blendedVel
@@ -1140,7 +1124,6 @@ local function buildInterface()
 
     local sidebar = Instance.new("Frame")
     sidebar.Size = UDim2.new(0, 145, 1, -44)
-    sidebar.Position = UDim2.new(0, 0, 0, 45, 1, -44)
     sidebar.Position = UDim2.new(0, 0, 0, 44)
     sidebar.BackgroundColor3 = C_SIDE
     sidebar.BorderSizePixel = 0
@@ -1724,4 +1707,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.8", "Sem TP na bola, reach ajustavel e Super Chute corrigido.", 3)
+notify("ZUNO HUB V3.8", "AutoBall mais leve e alcance da tool ajustado.", 3)
