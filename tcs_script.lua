@@ -1,6 +1,6 @@
 --[[
-    ZUNO HUB - V3.8 (Hotbar 1-7 + Teclas de Movimento + BF + Head + Super Chute + Botao Direito So Camera)
-    Paginas: Hitbox, Bola & Chute, Goleiros, Visual & TPS, Espectar
+    ZUNO HUB - V3.9 (Hotbar 1-7 + BF + Head + Perna + Torso + Super Chute + Aimbot + Angle Bar + RMB Camera)
+    Paginas: Hitbox, Bola & Chute, Goleiros, Mira & Barra, Visual & TPS, Espectar
 ]]
 
 -- ============================================================================
@@ -32,15 +32,11 @@ local function getGuiParent()
 
     if LocalPlayer then
         local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        if pg then
-            return pg
-        end
+        if pg then return pg end
         local okWait, waited = pcall(function()
             return LocalPlayer:WaitForChild("PlayerGui", 3)
         end)
-        if okWait and waited then
-            return waited
-        end
+        if okWait and waited then return waited end
     end
 
     return nil
@@ -53,9 +49,7 @@ local function attachGui(guiObj, preferredParent)
         local ok = pcall(function()
             guiObj.Parent = target
         end)
-        if ok and guiObj.Parent then
-            return true
-        end
+        if ok and guiObj.Parent then return true end
     end
     if LocalPlayer then
         local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
@@ -83,11 +77,15 @@ end
 -- 2. CONFIGURACOES
 -- ============================================================================
 local CFG = {
-    -- Hitbox & Alcance das Tools / Movimentos (Inclui GK)
+    -- Hitbox & Alcance por Zona
     reach = 18,
-    headReach = 14,
-    headEnabled = false,
     touchEnabled = false,
+    legEnabled = false,
+    legReach = 16,
+    torsoEnabled = false,
+    torsoReach = 15,
+    headEnabled = false,
+    headReach = 14,
     sphereEnabled = false,
 
     -- Bola & Chute
@@ -103,14 +101,21 @@ local CFG = {
     controlSpeed = 40,
     trainingMode = false,
 
-    -- Goleiros (So agem quando a tool/slot de GK e ativada)
+    -- Goleiros
     autoCatchEnabled = false,
     catchReach = 18,
-    catchPower = 5,
+    catchPower = 4,
     autoDiveEnabled = false,
     diveReach = 20,
     diveSpeed = 42,
     diveUpForce = 11,
+
+    -- Mira & Barra
+    aimbotEnabled = false,
+    aimbotSmoothness = 22, -- % (1 a 100)
+    aimbotMaxDist = 65,
+    angleBarEnabled = false,
+    angleBarTargetPct = 92, -- %
 
     -- Visual & TPS
     espEnabled = false,
@@ -142,7 +147,6 @@ for k, v in pairs(CFG) do
     DEFAULT_CFG[k] = v
 end
 
--- Hotbar 1-7 (Chute, Passe, Longo, Enfrentar, Drible, Goleiro, Lateral) + teclas extras
 local MOVE_ACTION_KEYS = {
     [Enum.KeyCode.One] = true,
     [Enum.KeyCode.Two] = true,
@@ -172,7 +176,6 @@ local State = {
     lastScan = 0,
     lastKick = 0,
     lastReachStep = 0,
-    lastHeadStep = 0,
     lastFollowMove = 0,
     lastCatch = 0,
     lastDive = 0,
@@ -194,19 +197,14 @@ local State = {
     skillPhase = 0,
     skillTimer = 0,
     tpsGui = nil,
-    tpsActive = false,
+    angleBarGui = nil,
     uiReferences = {},
     toolConns = {}
 }
 
 local NON_GK_ACTION_TOOLS = {
-    Chute = true,
-    Passe = true,
-    Longo = true,
-    Enfrentar = true,
-    Carrinho = true,
-    Drible = true,
-    Lateral = true
+    Chute = true, Passe = true, Longo = true, Enfrentar = true,
+    Carrinho = true, Drible = true, Lateral = true
 }
 
 local BALL_NAMES = {
@@ -219,16 +217,12 @@ local BALL_PARENT_NAMES = {
 }
 
 -- ============================================================================
--- 4. REFERENCIAS, TOOLS (INCLUINDO GK) E BOLAS
+-- 4. REFERENCIAS, TOOLS E BOLAS
 -- ============================================================================
 local function refreshCharacter()
     local char = LocalPlayer and LocalPlayer.Character
     State.character = char
-    if char then
-        State.hrp = char:FindFirstChild("HumanoidRootPart")
-    else
-        State.hrp = nil
-    end
+    State.hrp = char and char:FindFirstChild("HumanoidRootPart") or nil
 end
 
 local function isGkTool(tool)
@@ -255,28 +249,21 @@ local function getEquippedTool()
     if not State.character then refreshCharacter() end
     if not State.character then return nil end
     for _, child in ipairs(State.character:GetChildren()) do
-        if child:IsA("Tool") then
-            return child
-        end
+        if child:IsA("Tool") then return child end
     end
     return nil
 end
 
 local function getEquippedGkTool()
     local tool = getEquippedTool()
-    if tool and isGkTool(tool) then
-        return tool
-    end
-    return nil
+    return (tool and isGkTool(tool)) and tool or nil
 end
 
 local function getToolParts(tool)
     local parts = {}
     if not tool then return parts end
     for _, desc in ipairs(tool:GetDescendants()) do
-        if desc:IsA("BasePart") then
-            table.insert(parts, desc)
-        end
+        if desc:IsA("BasePart") then table.insert(parts, desc) end
     end
     return parts
 end
@@ -286,55 +273,35 @@ local function isValidBallPart(inst)
     if BALL_NAMES[inst.Name] then return true end
     if CFG.trainingMode and inst.Name == "TrainingBall" then return true end
     local parent = inst.Parent
-    if parent and BALL_PARENT_NAMES[parent.Name] then
-        return true
-    end
-    return false
+    return parent and BALL_PARENT_NAMES[parent.Name] or false
 end
 
 local function scanBalls(force)
     local now = tick()
-    if not force and (now - State.lastScan < CFG.scanCooldown) then
-        return State.balls
-    end
+    if not force and (now - State.lastScan < CFG.scanCooldown) then return State.balls end
     State.lastScan = now
-
     local found = {}
     pcall(function()
         for _, obj in ipairs(Workspace:GetDescendants()) do
-            if isValidBallPart(obj) then
-                table.insert(found, obj)
-            end
+            if isValidBallPart(obj) then table.insert(found, obj) end
         end
     end)
     State.balls = found
-    return State.balls
+    return found
 end
 
 local function getAnchorPos()
-    if not State.hrp or not State.hrp.Parent then
-        refreshCharacter()
-    end
-    if State.hrp then
-        return State.hrp.Position
-    end
-    if not Camera then
-        Camera = Workspace.CurrentCamera
-    end
-    if Camera then
-        return Camera.CFrame.Position
-    end
-    return nil
+    if not State.hrp or not State.hrp.Parent then refreshCharacter() end
+    if State.hrp then return State.hrp.Position end
+    if not Camera then Camera = Workspace.CurrentCamera end
+    return Camera and Camera.CFrame.Position or nil
 end
 
 local function getClosestBall()
     local origin = getAnchorPos()
     if not origin then return nil end
-
     local list = (#State.balls > 0) and State.balls or scanBalls(true)
-    local bestBall = nil
-    local bestDist = math.huge
-
+    local bestBall, bestDist = nil, math.huge
     for _, ball in ipairs(list) do
         if ball and ball.Parent then
             local d = (ball.Position - origin).Magnitude
@@ -350,9 +317,7 @@ end
 local function getClosestTPS()
     local origin = getAnchorPos()
     if not origin then return nil end
-
-    local bestTps = nil
-    local bestDist = math.huge
+    local bestTps, bestDist = nil, math.huge
     pcall(function()
         for _, obj in ipairs(Workspace:GetDescendants()) do
             if obj:IsA("BasePart") and obj.Name == "TPS" then
@@ -368,28 +333,22 @@ local function getClosestTPS()
 end
 
 local function getAimDirection()
-    if not Camera then
-        Camera = Workspace.CurrentCamera
-    end
+    if not Camera then Camera = Workspace.CurrentCamera end
     if Camera then
         local lv = Camera.CFrame.LookVector
         local flat = Vector3.new(lv.X, 0, lv.Z)
-        if flat.Magnitude > 0.05 then
-            return flat.Unit
-        end
+        if flat.Magnitude > 0.05 then return flat.Unit end
     end
     if State.hrp then
         local lv = State.hrp.CFrame.LookVector
         local flat = Vector3.new(lv.X, 0, lv.Z)
-        if flat.Magnitude > 0.05 then
-            return flat.Unit
-        end
+        if flat.Magnitude > 0.05 then return flat.Unit end
     end
     return Vector3.new(0, 0, -1)
 end
 
 -- ============================================================================
--- 5. ALCANCE DA TOOL/MOVIMENTO, HEAD E SUPER CHUTE
+-- 5. ALCANCE POR ZONA, SUPER CHUTE, GK, AIMBOT E ANGLE BAR
 -- ============================================================================
 local function triggerTouchOnPart(ball, part)
     if type(firetouchinterest) ~= "function" or not ball or not part then return end
@@ -406,14 +365,29 @@ local function gentleBallImpulse(ball, vel, alpha)
     end)
 end
 
+local function getZonePart(zone)
+    if not State.character then return nil end
+    if zone == "head" then return State.character:FindFirstChild("Head") end
+    if zone == "torso" then
+        return State.character:FindFirstChild("UpperTorso")
+            or State.character:FindFirstChild("Torso")
+            or State.hrp
+    end
+    if zone == "leg" then
+        return State.character:FindFirstChild("Right Leg")
+            or State.character:FindFirstChild("RightLowerLeg")
+            or State.character:FindFirstChild("Left Leg")
+            or State.hrp
+    end
+    return State.hrp
+end
+
 local function fireStrongKickOnBalls(maxDist)
     if not CFG.kickEnabled or CFG.kickPower <= 0 then return false end
     local now = tick()
     if now - State.lastKick < CFG.kickCooldown then return false end
-
     local origin = getAnchorPos()
     if not origin then return false end
-
     local tool = getEquippedTool()
     if tool and not isKickTool(tool) then return false end
 
@@ -442,52 +416,34 @@ local function fireStrongKickOnBalls(maxDist)
         end
     end
 
-    if hitAny then
-        State.lastKick = now
-    end
+    if hitAny then State.lastKick = now end
     return hitAny
 end
 
-local function applyReachZoneToBalls(reachRange, isHeadZone)
-    local origin = getAnchorPos()
-    if not origin then return false end
+local function applyReachZoneToBalls(reachRange, zoneName)
+    local zonePart = getZonePart(zoneName)
+    local refPos = (zonePart and zonePart:IsA("BasePart")) and zonePart.Position or getAnchorPos()
+    if not refPos then return false end
 
     local tool = getEquippedTool()
     local maxR = math.max(tonumber(reachRange) or CFG.reach, 1)
     local list = (#State.balls > 0) and State.balls or scanBalls(true)
     local toolParts = getToolParts(tool)
-    local headPart = State.character and State.character:FindFirstChild("Head")
     local hitAny = false
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
-            local refPos = (isHeadZone and headPart and headPart:IsA("BasePart")) and headPart.Position or origin
-            local dist = (ball.Position - refPos).Magnitude
-            if dist <= maxR then
+            if (ball.Position - refPos).Magnitude <= maxR then
                 hitAny = true
-                if isHeadZone then
-                    if headPart and headPart:IsA("BasePart") then
-                        triggerTouchOnPart(ball, headPart)
-                    end
-                    for _, tp in ipairs(toolParts) do
-                        if tp and tp.Parent then
-                            triggerTouchOnPart(ball, tp)
-                        end
-                    end
-                else
-                    for _, tp in ipairs(toolParts) do
-                        if tp and tp.Parent then
-                            triggerTouchOnPart(ball, tp)
-                        end
-                    end
-                    if State.hrp and State.hrp.Parent then
-                        triggerTouchOnPart(ball, State.hrp)
-                    end
+                if zonePart and zonePart:IsA("BasePart") then
+                    triggerTouchOnPart(ball, zonePart)
+                end
+                for _, tp in ipairs(toolParts) do
+                    if tp and tp.Parent then triggerTouchOnPart(ball, tp) end
                 end
             end
         end
     end
-
     return hitAny
 end
 
@@ -498,7 +454,6 @@ local function triggerGkActionForTool(tool)
 
     local origin = getAnchorPos()
     if not origin then return end
-
     local list = (#State.balls > 0) and State.balls or scanBalls(true)
     local aimDir = getAimDirection()
 
@@ -509,7 +464,7 @@ local function triggerGkActionForTool(tool)
             if ball and ball.Parent and not ball.Anchored then
                 if (ball.Position - origin).Magnitude <= rCatch then
                     State.lastCatch = tick()
-                    applyReachZoneToBalls(rCatch, false)
+                    applyReachZoneToBalls(rCatch, "tool")
                     local toCatch = catchPos - ball.Position
                     local speed = math.clamp(18 + (CFG.catchPower * 6), 18, 75)
                     local vel = (toCatch.Magnitude > 0.1) and (toCatch.Unit * speed) or Vector3.zero
@@ -526,7 +481,7 @@ local function triggerGkActionForTool(tool)
                 local toBall = ball.Position - origin
                 local dist = toBall.Magnitude
                 if dist <= rDive then
-                    applyReachZoneToBalls(rDive, false)
+                    applyReachZoneToBalls(rDive, "tool")
                     if dist > 2.2 then
                         State.lastDive = tick()
                         local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
@@ -556,12 +511,11 @@ local function onPlayerActionTriggered()
 
     if CFG.touchEnabled then
         local rLim = (tool and isGkTool(tool)) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or CFG.reach
-        applyReachZoneToBalls(rLim, false)
+        applyReachZoneToBalls(rLim, "tool")
     end
-
-    if CFG.headEnabled then
-        applyReachZoneToBalls(CFG.headReach, true)
-    end
+    if CFG.legEnabled then applyReachZoneToBalls(CFG.legReach, "leg") end
+    if CFG.torsoEnabled then applyReachZoneToBalls(CFG.torsoReach, "torso") end
+    if CFG.headEnabled then applyReachZoneToBalls(CFG.headReach, "head") end
 
     if CFG.kickEnabled then
         fireStrongKickOnBalls(CFG.reach)
@@ -569,14 +523,9 @@ local function onPlayerActionTriggered()
 end
 
 local function hookToolActions(tool)
-    if not tool or not tool:IsA("Tool") then return end
-    if State.toolConns[tool] then return end
-
+    if not tool or not tool:IsA("Tool") or State.toolConns[tool] then return end
     pcall(function()
-        local conn = tool.Activated:Connect(function()
-            onPlayerActionTriggered()
-        end)
-        State.toolConns[tool] = conn
+        State.toolConns[tool] = tool.Activated:Connect(onPlayerActionTriggered)
     end)
 end
 
@@ -584,45 +533,112 @@ local function bindPlayerTools()
     pcall(function()
         local backpack = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
         if backpack then
-            for _, item in ipairs(backpack:GetChildren()) do
-                hookToolActions(item)
-            end
+            for _, item in ipairs(backpack:GetChildren()) do hookToolActions(item) end
             backpack.ChildAdded:Connect(hookToolActions)
         end
         if State.character then
-            for _, item in ipairs(State.character:GetChildren()) do
-                hookToolActions(item)
-            end
+            for _, item in ipairs(State.character:GetChildren()) do hookToolActions(item) end
             State.character.ChildAdded:Connect(hookToolActions)
         end
     end)
 end
 
-local function stepToolsReach()
-    if not CFG.touchEnabled then return end
+local function stepZonesReach()
     local now = tick()
     if now - State.lastReachStep < CFG.stepCooldown then return end
     if (now - State.lastActionPulse) > 0.28 then return end
 
     local tool = getEquippedTool()
-    local reachLimit = (tool and isGkTool(tool)) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 18)
-    if applyReachZoneToBalls(reachLimit, false) then
+    local didHit = false
+
+    if CFG.touchEnabled then
+        local rLim = (tool and isGkTool(tool)) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 18)
+        if applyReachZoneToBalls(rLim, "tool") then didHit = true end
+    end
+    if CFG.legEnabled and applyReachZoneToBalls(CFG.legReach, "leg") then didHit = true end
+    if CFG.torsoEnabled and applyReachZoneToBalls(CFG.torsoReach, "torso") then didHit = true end
+    if CFG.headEnabled and applyReachZoneToBalls(CFG.headReach, "head") then didHit = true end
+
+    if didHit then
         State.lastReachStep = now
-        if CFG.kickEnabled then
-            fireStrongKickOnBalls(reachLimit)
-        end
+        if CFG.kickEnabled then fireStrongKickOnBalls(CFG.reach) end
     end
 end
 
-local function stepHead()
-    if not CFG.headEnabled then return end
-    local now = tick()
-    if now - State.lastHeadStep < CFG.stepCooldown then return end
-    if (now - State.lastActionPulse) > 0.28 then return end
+local function stepAimbot()
+    if not CFG.aimbotEnabled or State.spectateEnabled then return end
+    if not Camera then Camera = Workspace.CurrentCamera end
+    local origin = getAnchorPos()
+    if not Camera or not origin then return end
 
-    local reachLimit = tonumber(CFG.headReach) or 14
-    if applyReachZoneToBalls(reachLimit, true) then
-        State.lastHeadStep = now
+    local bestBall, bestDist = nil, CFG.aimbotMaxDist
+    for _, ball in ipairs(State.balls) do
+        if ball and ball.Parent and not ball.Anchored then
+            local d = (ball.Position - origin).Magnitude
+            if d < bestDist then
+                bestDist = d
+                bestBall = ball
+            end
+        end
+    end
+
+    if bestBall then
+        local goalPos = bestBall.Position + Vector3.new(0, 1.35, 0)
+        local goalCF = CFrame.lookAt(Camera.CFrame.Position, goalPos)
+        local alpha = math.clamp(CFG.aimbotSmoothness / 100, 0.03, 0.65)
+        pcall(function()
+            Camera.CFrame = Camera.CFrame:Lerp(goalCF, alpha)
+        end)
+    end
+end
+
+local function ensureAngleBarGui()
+    if State.angleBarGui and State.angleBarGui.Parent then return State.angleBarGui end
+    local frame = Instance.new("Frame")
+    frame.Name = "ZUNO_AngleBar"
+    frame.Size = UDim2.new(0, 230, 0, 28)
+    frame.Position = UDim2.new(0.5, -115, 0.85, 0)
+    frame.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+    frame.BorderSizePixel = 0
+    frame.Visible = false
+    attachGui(frame, getGuiParent())
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 6)
+
+    local fill = Instance.new("Frame")
+    fill.Name = "Fill"
+    fill.Size = UDim2.new(CFG.angleBarTargetPct / 100, 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(34, 197, 94)
+    fill.BorderSizePixel = 0
+    fill.Parent = frame
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 6)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, 0, 1, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 12
+    lbl.Parent = frame
+    State.uiReferences.angleBarLabel = lbl
+
+    State.angleBarGui = frame
+    return frame
+end
+
+local function stepAngleBar()
+    local gui = ensureAngleBarGui()
+    if not CFG.angleBarEnabled then
+        gui.Visible = false
+        return
+    end
+    gui.Visible = true
+    local target = CFG.angleBarTargetPct / 100
+    local pulse = 0.5 + 0.5 * math.sin(tick() * 7)
+    local pct = math.clamp(target * 0.86 + pulse * 0.14, 0.08, 1)
+    local fill = gui:FindFirstChild("Fill")
+    if fill then fill.Size = UDim2.new(pct, 0, 1, 0) end
+    if State.uiReferences.angleBarLabel then
+        State.uiReferences.angleBarLabel.Text = string.format("ANGLE PERFECT: %d%%", CFG.angleBarTargetPct)
     end
 end
 
@@ -634,27 +650,23 @@ local function stepAutoBall()
     local list = (#State.balls > 0) and State.balls or scanBalls(false)
     local aimDir = getAimDirection()
     local softSpot = origin + (aimDir * 2.6)
-    local maxAssistDist = 4.2
-    local minAssistDist = 2.4
 
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
             local flatDelta = Vector3.new(softSpot.X - ball.Position.X, 0, softSpot.Z - ball.Position.Z)
             local flatDist = flatDelta.Magnitude
             local heightDiff = math.abs(ball.Position.Y - origin.Y)
-
-            if flatDist <= maxAssistDist and flatDist > minAssistDist and heightDiff <= 2.5 then
+            if flatDist <= 4.2 and flatDist > 2.4 and heightDiff <= 2.5 then
                 local strengthScale = math.clamp(CFG.magneticStrength / 240, 0.015, 0.08)
                 local curVel = ball.AssemblyLinearVelocity
                 local desiredSpeed = math.clamp(flatDist * 0.85, 1.2, 3.2)
                 local desiredVel = flatDelta.Unit * desiredSpeed
-                local blendedVel = Vector3.new(
-                    curVel.X + (desiredVel.X - curVel.X) * strengthScale,
-                    curVel.Y,
-                    curVel.Z + (desiredVel.Z - curVel.Z) * strengthScale
-                )
                 pcall(function()
-                    ball.AssemblyLinearVelocity = blendedVel
+                    ball.AssemblyLinearVelocity = Vector3.new(
+                        curVel.X + (desiredVel.X - curVel.X) * strengthScale,
+                        curVel.Y,
+                        curVel.Z + (desiredVel.Z - curVel.Z) * strengthScale
+                    )
                 end)
             end
         end
@@ -664,8 +676,7 @@ end
 local function stepGkWindow()
     if not CFG.autoCatchEnabled and not CFG.autoDiveEnabled then return end
     local gkTool = getEquippedGkTool()
-    if not gkTool then return end
-    if (tick() - State.lastGkActionTime) <= 0.35 then
+    if gkTool and (tick() - State.lastGkActionTime) <= 0.35 then
         triggerGkActionForTool(gkTool)
     end
 end
@@ -690,12 +701,8 @@ end
 
 local function setAutoFollow(enabled)
     CFG.autoFollowEnabled = enabled
-    if enabled then
-        State.followTargetBall = getClosestBall()
-        State.lastFollowMove = 0
-    else
-        State.followTargetBall = nil
-    end
+    State.followTargetBall = enabled and getClosestBall() or nil
+    State.lastFollowMove = 0
     updateFloatFollowButton()
     if State.uiReferences.followToggle and State.uiReferences.followToggle.Set then
         State.uiReferences.followToggle:Set(enabled, true)
@@ -745,8 +752,7 @@ local function teleportToClosestBall()
 end
 
 local function stepTPBall()
-    if not CFG.tpBallEnabled then return end
-    teleportToClosestBall()
+    if CFG.tpBallEnabled then teleportToClosestBall() end
 end
 
 local function stepControlBall()
@@ -772,9 +778,7 @@ local function stepControlBall()
 end
 
 local function stepSpin()
-    if not CFG.spinEnabled then return end
-    if not State.hrp or not State.hrp.Parent then refreshCharacter() end
-    if not State.hrp then return end
+    if not CFG.spinEnabled or not State.hrp or not State.hrp.Parent then return end
     State.spinAngle += (State.dt or 0.016) * CFG.spinSpeed * 2.5
     pcall(function()
         State.hrp.CFrame = CFrame.new(State.hrp.Position) * CFrame.Angles(0, State.spinAngle, 0)
@@ -782,10 +786,7 @@ local function stepSpin()
 end
 
 local function stepSkillMode()
-    if not CFG.skillModeEnabled then return end
-    if not State.hrp or not State.hrp.Parent then refreshCharacter() end
-    if not State.hrp then return end
-
+    if not CFG.skillModeEnabled or not State.hrp or not State.hrp.Parent then return end
     local closest = getClosestBall()
     if closest and not closest.Anchored and (closest.Position - State.hrp.Position).Magnitude < (CFG.reach + 2) then
         State.skillTimer += (State.dt or 0.016) * CFG.skillSpeed
@@ -818,10 +819,7 @@ local function startRGB()
     stopRGB()
     if not CFG.rgbEnabled then return end
     State.rgbConn = RunService.RenderStepped:Connect(function()
-        if not CFG.rgbEnabled then
-            stopRGB()
-            return
-        end
+        if not CFG.rgbEnabled then stopRGB() return end
         State.rgbHue = (State.rgbHue + 0.6) % 360
         local col = Color3.fromHSV(State.rgbHue / 360, 1, 1)
         local char = LocalPlayer and LocalPlayer.Character
@@ -844,9 +842,7 @@ end
 
 local function updateReachSphere()
     if not CFG.sphereEnabled then
-        if State.spherePart and State.spherePart.Parent then
-            State.spherePart:Destroy()
-        end
+        if State.spherePart and State.spherePart.Parent then State.spherePart:Destroy() end
         State.spherePart = nil
         return
     end
@@ -877,7 +873,6 @@ local function ensureTPSAlertGui()
     frame.BorderSizePixel = 0
     frame.Visible = false
     attachGui(frame, getGuiParent())
-
     Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
     local stroke = Instance.new("UIStroke", frame)
     stroke.Color = Color3.fromRGB(250, 204, 21)
@@ -911,29 +906,23 @@ end
 local function stepTPSAlert()
     if not CFG.tpsAlertEnabled then
         if State.tpsGui then State.tpsGui.Visible = false end
-        State.tpsActive = false
         return
     end
     local origin = getAnchorPos()
     if not origin then return end
-
     local tps = getClosestTPS()
     if tps then
         local dist = (tps.Position - origin).Magnitude
         if dist <= CFG.tpsAlertDistance then
             local gui = ensureTPSAlertGui()
             gui.Visible = true
-            State.tpsActive = true
             local dLbl = gui:FindFirstChild("DistLabel")
-            if dLbl then
-                dLbl.Text = string.format("Distancia: %.1f studs", dist)
-            end
+            if dLbl then dLbl.Text = string.format("Distancia: %.1f studs", dist) end
             gui.BackgroundTransparency = 0.12 + math.sin(tick() * 8) * 0.08
             return
         end
     end
     if State.tpsGui then State.tpsGui.Visible = false end
-    State.tpsActive = false
 end
 
 local function clearAllESP()
@@ -951,7 +940,6 @@ local function stepESP()
         if next(State.esps) then clearAllESP() end
         return
     end
-
     local root = State.hrp
     for _, ball in ipairs(State.balls) do
         if CFG.espTrainingOnly and ball.Name ~= "TrainingBall" then
@@ -1005,7 +993,6 @@ local function stepESP()
                     State.esps[ball] = {bb = bb, distLbl = distLbl, hl = hl}
                 end)
             end
-
             if root and State.esps[ball] and State.esps[ball].distLbl then
                 pcall(function()
                     local m = math.floor((ball.Position - root.Position).Magnitude)
@@ -1014,7 +1001,6 @@ local function stepESP()
             end
         end
     end
-
     for ball, obj in pairs(State.esps) do
         if not ball or not ball.Parent then
             pcall(function()
@@ -1028,10 +1014,8 @@ end
 
 local function spectatePlayer(targetPlr)
     if not targetPlr or targetPlr == LocalPlayer then return end
-    local tChar = targetPlr.Character
-    local tHead = tChar and tChar:FindFirstChild("Head")
+    local tHead = targetPlr.Character and targetPlr.Character:FindFirstChild("Head")
     if not tHead then return end
-
     State.spectateEnabled = true
     State.spectateTarget = targetPlr
     State.savedCameraCFrame = Camera and Camera.CFrame
@@ -1047,9 +1031,7 @@ local function stopSpectate()
     if Camera and State.hrp then
         Camera.CameraSubject = State.hrp
         Camera.CameraType = Enum.CameraType.Custom
-        if State.savedCameraCFrame then
-            Camera.CFrame = State.savedCameraCFrame
-        end
+        if State.savedCameraCFrame then Camera.CFrame = State.savedCameraCFrame end
     end
 end
 
@@ -1061,19 +1043,17 @@ local function buildInterface()
     if not parentGui then return false end
 
     pcall(function()
-        local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V38_GUI")
+        local existingMain = parentGui:FindFirstChild("ZUNO_HUB_V39_GUI")
         if existingMain then existingMain:Destroy() end
-        local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V38_FLOAT")
+        local existingFloat = parentGui:FindFirstChild("ZUNO_HUB_V39_FLOAT")
         if existingFloat then existingFloat:Destroy() end
     end)
 
     local screenGui = Instance.new("ScreenGui")
-    screenGui.Name = "ZUNO_HUB_V38_GUI"
+    screenGui.Name = "ZUNO_HUB_V39_GUI"
     screenGui.ResetOnSpawn = false
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    if not attachGui(screenGui, parentGui) then
-        return false
-    end
+    if not attachGui(screenGui, parentGui) then return false end
 
     local C_BG = Color3.fromRGB(16, 19, 27)
     local C_SIDE = Color3.fromRGB(22, 26, 36)
@@ -1098,7 +1078,6 @@ local function buildInterface()
 
     local topBar = Instance.new("Frame")
     topBar.Size = UDim2.new(1, 0, 0, 44)
-    topBar.Position = UDim2.new(0, 0, 0, 0)
     topBar.BackgroundColor3 = C_SIDE
     topBar.BorderSizePixel = 0
     topBar.Parent = mainFrame
@@ -1108,7 +1087,7 @@ local function buildInterface()
     titleLbl.Size = UDim2.new(0.7, 0, 1, 0)
     titleLbl.Position = UDim2.new(0, 14, 0, 0)
     titleLbl.BackgroundTransparency = 1
-    titleLbl.Text = "ZUNO HUB V3.8 (TCS)"
+    titleLbl.Text = "ZUNO HUB V3.9 (TCS)"
     titleLbl.TextColor3 = C_TEXT
     titleLbl.TextSize = 15
     titleLbl.Font = Enum.Font.GothamBold
@@ -1182,7 +1161,6 @@ local function buildInterface()
         layout.Padding = UDim.new(0, 7)
         layout.SortOrder = Enum.SortOrder.LayoutOrder
         layout.Parent = scroll
-
         layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
             scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 14)
         end)
@@ -1198,15 +1176,12 @@ local function buildInterface()
             navBtn.TextColor3 = Color3.fromRGB(15, 23, 42)
         end)
 
-        local item = {btn = navBtn, scroll = scroll}
-        table.insert(pages, item)
-
+        table.insert(pages, {btn = navBtn, scroll = scroll})
         if idx == 0 then
             scroll.Visible = true
             navBtn.BackgroundColor3 = C_ACCENT
             navBtn.TextColor3 = Color3.fromRGB(15, 23, 42)
         end
-
         return scroll
     end
 
@@ -1241,23 +1216,14 @@ local function buildInterface()
         sw.Parent = row
         Instance.new("UICorner", sw).CornerRadius = UDim.new(0, 5)
 
-        local function paint()
-            sw.BackgroundColor3 = current and C_ON or C_OFF
-            sw.Text = current and "ON" or "OFF"
-        end
-
         local function setVal(newVal, silent)
             current = newVal and true or false
-            paint()
-            if not silent and onChanged then
-                onChanged(current)
-            end
+            sw.BackgroundColor3 = current and C_ON or C_OFF
+            sw.Text = current and "ON" or "OFF"
+            if not silent and onChanged then onChanged(current) end
         end
 
-        sw.MouseButton1Click:Connect(function()
-            setVal(not current, false)
-        end)
-
+        sw.MouseButton1Click:Connect(function() setVal(not current, false) end)
         return {Set = setVal, Get = function() return current end}
     end
 
@@ -1353,164 +1319,86 @@ local function buildInterface()
     local pageHitbox = createPage("Hitbox")
     local pageBall = createPage("Bola & Chute")
     local pageGK = createPage("Goleiros")
+    local pageAim = createPage("Mira & Barra")
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    local tTouch = addToggle(pageHitbox, "Alcance Tools (Todas Incl. GK)", CFG.touchEnabled, function(v)
-        CFG.touchEnabled = v
-        if v then scanBalls(true) end
-    end)
-    local sReach = addSlider(pageHitbox, "Alcance das Tools", 2, 30, CFG.reach, "studs", function(v)
-        CFG.reach = v
-        updateReachSphere()
-    end)
-    local tHead = addToggle(pageHitbox, "Alcance Head (Tool)", CFG.headEnabled, function(v)
-        CFG.headEnabled = v
-        if v then scanBalls(true) end
-    end)
-    local sHeadReach = addSlider(pageHitbox, "Alcance Head", 2, 30, CFG.headReach, "studs", function(v)
-        CFG.headReach = v
-    end)
+    -- Hitbox
+    local tTouch = addToggle(pageHitbox, "Alcance Tools (Incl. GK)", CFG.touchEnabled, function(v) CFG.touchEnabled = v end)
+    local sReach = addSlider(pageHitbox, "Alcance Tools", 2, 30, CFG.reach, "studs", function(v) CFG.reach = v updateReachSphere() end)
+    local tLeg = addToggle(pageHitbox, "Alcance Perna (Leg)", CFG.legEnabled, function(v) CFG.legEnabled = v end)
+    local sLegReach = addSlider(pageHitbox, "Alcance Perna", 2, 30, CFG.legReach, "studs", function(v) CFG.legReach = v end)
+    local tTorso = addToggle(pageHitbox, "Alcance Torso", CFG.torsoEnabled, function(v) CFG.torsoEnabled = v end)
+    local sTorsoReach = addSlider(pageHitbox, "Alcance Torso", 2, 30, CFG.torsoReach, "studs", function(v) CFG.torsoReach = v end)
+    local tHead = addToggle(pageHitbox, "Alcance Head", CFG.headEnabled, function(v) CFG.headEnabled = v end)
+    local sHeadReach = addSlider(pageHitbox, "Alcance Head", 2, 30, CFG.headReach, "studs", function(v) CFG.headReach = v end)
 
-    local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v)
-        CFG.autoBallEnabled = v
-        if v then scanBalls(true) end
-    end)
-    local sMag = addSlider(pageBall, "Forca AutoBall", 10, 120, CFG.magneticStrength, "pwr", function(v)
-        CFG.magneticStrength = v
-    end)
-    local tKick = addToggle(pageBall, "Super Chute (Tool Chute)", CFG.kickEnabled, function(v)
-        CFG.kickEnabled = v
-    end)
-    local sKick = addSlider(pageBall, "Forca do Chute", 1, 10, CFG.kickPower, "lvl", function(v)
-        CFG.kickPower = v
-    end)
-    local tFollow = addToggle(pageBall, "Auto Seguir Bola", CFG.autoFollowEnabled, function(v)
-        setAutoFollow(v)
-    end)
+    -- Bola & Chute
+    local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v) CFG.autoBallEnabled = v end)
+    local sMag = addSlider(pageBall, "Forca AutoBall", 10, 120, CFG.magneticStrength, "pwr", function(v) CFG.magneticStrength = v end)
+    local tKick = addToggle(pageBall, "Super Chute", CFG.kickEnabled, function(v) CFG.kickEnabled = v end)
+    local sKick = addSlider(pageBall, "Forca do Chute", 1, 10, CFG.kickPower, "lvl", function(v) CFG.kickPower = v end)
+    local tFollow = addToggle(pageBall, "Auto Seguir Bola", CFG.autoFollowEnabled, function(v) setAutoFollow(v) end)
     State.uiReferences.followToggle = tFollow
-
-    local sFollowStop = addSlider(pageBall, "Distancia Parada Seguir", 2, 12, CFG.followStopDist, "studs", function(v)
-        CFG.followStopDist = v
-    end)
-
-    local tTpBall = addToggle(pageBall, "TP Bola Automatico", CFG.tpBallEnabled, function(v)
-        CFG.tpBallEnabled = v
-    end)
+    local sFollowStop = addSlider(pageBall, "Distancia Parada Seguir", 2, 12, CFG.followStopDist, "studs", function(v) CFG.followStopDist = v end)
+    local tTpBall = addToggle(pageBall, "TP Bola Automatico", CFG.tpBallEnabled, function(v) CFG.tpBallEnabled = v end)
     local tCtrlBall = addToggle(pageBall, "Controlar Bola (WASD/E/Q)", CFG.controlBallEnabled, function(v)
         CFG.controlBallEnabled = v
-        if v then
-            State.controlTargetBall = getClosestBall()
-        else
-            State.controlTargetBall = nil
-        end
+        State.controlTargetBall = v and getClosestBall() or nil
     end)
-    addButton(pageBall, "Teleportar para Bola Agora", function()
-        teleportToClosestBall()
-    end)
+    addButton(pageBall, "Teleportar para Bola Agora", teleportToClosestBall)
 
-    local tAutoCatch = addToggle(pageGK, "AutoCatch (Na Tool GK)", CFG.autoCatchEnabled, function(v)
-        CFG.autoCatchEnabled = v
-        if v then scanBalls(true) end
-    end)
-    local sCatchReach = addSlider(pageGK, "Alcance Catch", 4, 35, CFG.catchReach, "studs", function(v)
-        CFG.catchReach = v
-    end)
-    local sCatchPower = addSlider(pageGK, "Forca AutoCatch", 1, 10, CFG.catchPower, "lvl", function(v)
-        CFG.catchPower = v
-    end)
-    local tAutoDive = addToggle(pageGK, "AutoDive (Na Tool GK)", CFG.autoDiveEnabled, function(v)
-        CFG.autoDiveEnabled = v
-        if v then scanBalls(true) end
-    end)
-    local sDiveReach = addSlider(pageGK, "Alcance Dive", 5, 35, CFG.diveReach, "studs", function(v)
-        CFG.diveReach = v
-    end)
-    local sDiveSpeed = addSlider(pageGK, "Velocidade AutoDive", 20, 80, CFG.diveSpeed, "spd", function(v)
-        CFG.diveSpeed = v
-    end)
-    local sDiveUp = addSlider(pageGK, "Impulso Vertical Dive", 4, 25, CFG.diveUpForce, "up", function(v)
-        CFG.diveUpForce = v
-    end)
+    -- Goleiros
+    local tAutoCatch = addToggle(pageGK, "AutoCatch (GK)", CFG.autoCatchEnabled, function(v) CFG.autoCatchEnabled = v end)
+    local sCatchReach = addSlider(pageGK, "Alcance Catch", 4, 35, CFG.catchReach, "studs", function(v) CFG.catchReach = v end)
+    local sCatchPower = addSlider(pageGK, "Forca AutoCatch", 1, 10, CFG.catchPower, "lvl", function(v) CFG.catchPower = v end)
+    local tAutoDive = addToggle(pageGK, "AutoDive (GK)", CFG.autoDiveEnabled, function(v) CFG.autoDiveEnabled = v end)
+    local sDiveReach = addSlider(pageGK, "Alcance Dive", 5, 35, CFG.diveReach, "studs", function(v) CFG.diveReach = v end)
+    local sDiveSpeed = addSlider(pageGK, "Velocidade AutoDive", 20, 80, CFG.diveSpeed, "spd", function(v) CFG.diveSpeed = v end)
+    local sDiveUp = addSlider(pageGK, "Impulso Vertical Dive", 4, 25, CFG.diveUpForce, "up", function(v) CFG.diveUpForce = v end)
 
-    addToggle(pageVisual, "Mostrar Esfera Reach", CFG.sphereEnabled, function(v)
-        CFG.sphereEnabled = v
-        updateReachSphere()
-    end)
-    addToggle(pageVisual, "ESP de Bolas", CFG.espEnabled, function(v)
-        CFG.espEnabled = v
-        if v then scanBalls(true) else clearAllESP() end
-    end)
-    addToggle(pageVisual, "ESP Apenas Treino", CFG.espTrainingOnly, function(v)
-        CFG.espTrainingOnly = v
-    end)
-    addToggle(pageVisual, "Alerta TPS", CFG.tpsAlertEnabled, function(v)
-        CFG.tpsAlertEnabled = v
-        if not v and State.tpsGui then State.tpsGui.Visible = false end
-    end)
-    addToggle(pageVisual, "Spin Mode", CFG.spinEnabled, function(v)
-        CFG.spinEnabled = v
-        State.spinAngle = 0
-    end)
-    addSlider(pageVisual, "Velocidade Spin", 1, 10, CFG.spinSpeed, "x", function(v)
-        CFG.spinSpeed = v
-    end)
-    addToggle(pageVisual, "Skill Mode", CFG.skillModeEnabled, function(v)
-        CFG.skillModeEnabled = v
-        State.skillPhase = 0
-        State.skillTimer = 0
-    end)
-    addSlider(pageVisual, "Velocidade Skill", 1, 10, CFG.skillSpeed, "x", function(v)
-        CFG.skillSpeed = v
-    end)
-    addToggle(pageVisual, "RGB Player", CFG.rgbEnabled, function(v)
-        CFG.rgbEnabled = v
-        if v then startRGB() else stopRGB() end
-    end)
-    addToggle(pageVisual, "FOV Customizado", CFG.fovEnabled, function(v)
-        CFG.fovEnabled = v
-        applyFOV()
-    end)
-    addSlider(pageVisual, "Valor FOV", 40, 120, CFG.fovValue, "deg", function(v)
-        CFG.fovValue = v
-        if CFG.fovEnabled then applyFOV() end
-    end)
+    -- Mira & Barra
+    local tAimbot = addToggle(pageAim, "Aimbot Suave (Bola)", CFG.aimbotEnabled, function(v) CFG.aimbotEnabled = v end)
+    local sAimSmooth = addSlider(pageAim, "Suavidade Aimbot", 5, 80, CFG.aimbotSmoothness, "%", function(v) CFG.aimbotSmoothness = v end)
+    local sAimDist = addSlider(pageAim, "Distancia Maxima Aimbot", 15, 120, CFG.aimbotMaxDist, "studs", function(v) CFG.aimbotMaxDist = v end)
+    local tAngleBar = addToggle(pageAim, "Angle Bar Perfect (HUD)", CFG.angleBarEnabled, function(v) CFG.angleBarEnabled = v end)
+    local sAngleTarget = addSlider(pageAim, "Alvo da Barra", 50, 100, CFG.angleBarTargetPct, "%", function(v) CFG.angleBarTargetPct = v end)
+
+    -- Visual & TPS
+    addToggle(pageVisual, "Mostrar Esfera Reach", CFG.sphereEnabled, function(v) CFG.sphereEnabled = v updateReachSphere() end)
+    addToggle(pageVisual, "ESP de Bolas", CFG.espEnabled, function(v) CFG.espEnabled = v if v then scanBalls(true) else clearAllESP() end end)
+    addToggle(pageVisual, "ESP Apenas Treino", CFG.espTrainingOnly, function(v) CFG.espTrainingOnly = v end)
+    addToggle(pageVisual, "Alerta TPS", CFG.tpsAlertEnabled, function(v) CFG.tpsAlertEnabled = v if not v and State.tpsGui then State.tpsGui.Visible = false end end)
+    addToggle(pageVisual, "Spin Mode", CFG.spinEnabled, function(v) CFG.spinEnabled = v State.spinAngle = 0 end)
+    addSlider(pageVisual, "Velocidade Spin", 1, 10, CFG.spinSpeed, "x", function(v) CFG.spinSpeed = v end)
+    addToggle(pageVisual, "Skill Mode", CFG.skillModeEnabled, function(v) CFG.skillModeEnabled = v State.skillPhase = 0 State.skillTimer = 0 end)
+    addSlider(pageVisual, "Velocidade Skill", 1, 10, CFG.skillSpeed, "x", function(v) CFG.skillSpeed = v end)
+    addToggle(pageVisual, "RGB Player", CFG.rgbEnabled, function(v) CFG.rgbEnabled = v if v then startRGB() else stopRGB() end end)
+    addToggle(pageVisual, "FOV Customizado", CFG.fovEnabled, function(v) CFG.fovEnabled = v applyFOV() end)
+    addSlider(pageVisual, "Valor FOV", 40, 120, CFG.fovValue, "deg", function(v) CFG.fovValue = v if CFG.fovEnabled then applyFOV() end end)
     addToggle(pageVisual, "Botao Flutuante Seguir", CFG.showFloatingBallBtn, function(v)
         CFG.showFloatingBallBtn = v
-        if State.uiReferences.floatBtn then
-            State.uiReferences.floatBtn.Visible = v
-        end
+        if State.uiReferences.floatBtn then State.uiReferences.floatBtn.Visible = v end
     end)
     addButton(pageVisual, "Resetar Configuracoes", function()
-        for k, v in pairs(DEFAULT_CFG) do
-            CFG[k] = v
-        end
-        stopRGB()
-        applyFOV()
-        updateReachSphere()
-        updateFloatFollowButton()
-        tHead:Set(CFG.headEnabled, true)
-        tTouch:Set(CFG.touchEnabled, true)
-        sHeadReach:Set(CFG.headReach, true)
-        sReach:Set(CFG.reach, true)
-        tAutoBall:Set(CFG.autoBallEnabled, true)
-        sMag:Set(CFG.magneticStrength, true)
-        tKick:Set(CFG.kickEnabled, true)
-        sKick:Set(CFG.kickPower, true)
-        tFollow:Set(CFG.autoFollowEnabled, true)
-        sFollowStop:Set(CFG.followStopDist, true)
-        tTpBall:Set(CFG.tpBallEnabled, true)
-        tCtrlBall:Set(CFG.controlBallEnabled, true)
-        tAutoCatch:Set(CFG.autoCatchEnabled, true)
-        sCatchReach:Set(CFG.catchReach, true)
-        sCatchPower:Set(CFG.catchPower, true)
-        tAutoDive:Set(CFG.autoDiveEnabled, true)
-        sDiveReach:Set(CFG.diveReach, true)
-        sDiveSpeed:Set(CFG.diveSpeed, true)
-        sDiveUp:Set(CFG.diveUpForce, true)
-        notify("ZUNO HUB", "Configuracoes resetadas.", 2)
+        for k, v in pairs(DEFAULT_CFG) do CFG[k] = v end
+        stopRGB() applyFOV() updateReachSphere() updateFloatFollowButton()
+        tTouch:Set(CFG.touchEnabled, true) sReach:Set(CFG.reach, true)
+        tLeg:Set(CFG.legEnabled, true) sLegReach:Set(CFG.legReach, true)
+        tTorso:Set(CFG.torsoEnabled, true) sTorsoReach:Set(CFG.torsoReach, true)
+        tHead:Set(CFG.headEnabled, true) sHeadReach:Set(CFG.headReach, true)
+        tAutoBall:Set(CFG.autoBallEnabled, true) sMag:Set(CFG.magneticStrength, true)
+        tKick:Set(CFG.kickEnabled, true) sKick:Set(CFG.kickPower, true)
+        tFollow:Set(CFG.autoFollowEnabled, true) sFollowStop:Set(CFG.followStopDist, true)
+        tTpBall:Set(CFG.tpBallEnabled, true) tCtrlBall:Set(CFG.controlBallEnabled, true)
+        tAutoCatch:Set(CFG.autoCatchEnabled, true) sCatchReach:Set(CFG.catchReach, true) sCatchPower:Set(CFG.catchPower, true)
+        tAutoDive:Set(CFG.autoDiveEnabled, true) sDiveReach:Set(CFG.diveReach, true) sDiveSpeed:Set(CFG.diveSpeed, true) sDiveUp:Set(CFG.diveUpForce, true)
+        tAimbot:Set(CFG.aimbotEnabled, true) sAimSmooth:Set(CFG.aimbotSmoothness, true) sAimDist:Set(CFG.aimbotMaxDist, true)
+        tAngleBar:Set(CFG.angleBarEnabled, true) sAngleTarget:Set(CFG.angleBarTargetPct, true)
+        notify("ZUNO HUB V3.9", "Configuracoes resetadas.", 2)
     end)
 
+    -- Espectar
     local specBox = Instance.new("Frame")
     specBox.Size = UDim2.new(1, -8, 0, 180)
     specBox.BackgroundColor3 = C_CARD
@@ -1529,7 +1417,6 @@ local function buildInterface()
     local specLayout = Instance.new("UIListLayout")
     specLayout.Padding = UDim.new(0, 4)
     specLayout.Parent = specScroll
-
     specLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
         specScroll.CanvasSize = UDim2.new(0, 0, 0, specLayout.AbsoluteContentSize.Y + 8)
     end)
@@ -1549,9 +1436,7 @@ local function buildInterface()
                 pBtn.TextSize = 12
                 pBtn.Parent = specScroll
                 Instance.new("UICorner", pBtn).CornerRadius = UDim.new(0, 5)
-                pBtn.MouseButton1Click:Connect(function()
-                    spectatePlayer(plr)
-                end)
+                pBtn.MouseButton1Click:Connect(function() spectatePlayer(plr) end)
             end
         end
     end
@@ -1560,12 +1445,13 @@ local function buildInterface()
     addButton(pageSpec, "Parar de Espectar", stopSpectate)
     rebuildPlayerList()
 
+    -- Bolha
     local bubble = Instance.new("TextButton")
     bubble.Name = "ZUNO_Bubble"
     bubble.Size = UDim2.new(0, 48, 0, 48)
     bubble.Position = UDim2.new(0.04, 0, 0.22, 0)
     bubble.BackgroundColor3 = C_SIDE
-    bubble.Text = "ZUNO\nV3.8"
+    bubble.Text = "ZUNO\nV3.9"
     bubble.TextColor3 = C_TEXT
     bubble.Font = Enum.Font.GothamBold
     bubble.TextSize = 11
@@ -1575,17 +1461,12 @@ local function buildInterface()
     local draggingB, dragStartB, startPosB, downTimeB = false, nil, nil, 0
     bubble.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            draggingB = true
-            dragStartB = inp.Position
-            startPosB = bubble.Position
-            downTimeB = tick()
+            draggingB = true dragStartB = inp.Position startPosB = bubble.Position downTimeB = tick()
         end
     end)
     bubble.InputEnded:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            if draggingB and (tick() - downTimeB < 0.25) then
-                mainFrame.Visible = not mainFrame.Visible
-            end
+            if draggingB and (tick() - downTimeB < 0.25) then mainFrame.Visible = not mainFrame.Visible end
             draggingB = false
         end
     end)
@@ -1596,8 +1477,9 @@ local function buildInterface()
         end
     end)
 
+    -- Botao flutuante SEGUIR
     local floatGui = Instance.new("ScreenGui")
-    floatGui.Name = "ZUNO_HUB_V38_FLOAT"
+    floatGui.Name = "ZUNO_HUB_V39_FLOAT"
     floatGui.ResetOnSpawn = false
     attachGui(floatGui, parentGui)
 
@@ -1624,17 +1506,12 @@ local function buildInterface()
     local draggingF, dragStartF, startPosF, movedF = false, nil, nil, false
     floatBtn.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            draggingF = true
-            movedF = false
-            dragStartF = inp.Position
-            startPosF = floatBtn.Position
+            draggingF = true movedF = false dragStartF = inp.Position startPosF = floatBtn.Position
         end
     end)
     floatBtn.InputEnded:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            if draggingF and not movedF then
-                setAutoFollow(not CFG.autoFollowEnabled)
-            end
+            if draggingF and not movedF then setAutoFollow(not CFG.autoFollowEnabled) end
             draggingF = false
         end
     end)
@@ -1648,9 +1525,7 @@ local function buildInterface()
 
     UserInputService.InputBegan:Connect(function(inp, gpe)
         if gpe then return end
-        if inp.UserInputType == Enum.UserInputType.MouseButton2 then
-            return
-        end
+        if inp.UserInputType == Enum.UserInputType.MouseButton2 then return end
         if inp.KeyCode == CFG.keyToggleGui then
             mainFrame.Visible = not mainFrame.Visible
         elseif inp.KeyCode == CFG.keyToggleFollow then
@@ -1674,28 +1549,21 @@ end
 pcall(refreshCharacter)
 pcall(bindPlayerTools)
 local uiOk = false
-pcall(function()
-    uiOk = buildInterface()
-end)
+pcall(function() uiOk = buildInterface() end)
 pcall(updateReachSphere)
-pcall(function()
-    scanBalls(true)
-end)
+pcall(function() scanBalls(true) end)
 
 if LocalPlayer then
     LocalPlayer.CharacterAdded:Connect(function()
         task.wait(0.4)
         pcall(refreshCharacter)
         pcall(bindPlayerTools)
-        if CFG.rgbEnabled then
-            pcall(startRGB)
-        end
+        if CFG.rgbEnabled then pcall(startRGB) end
     end)
 end
 
 RunService.RenderStepped:Connect(function(delta)
     State.dt = delta or 0.016
-
     pcall(function()
         if State.spectateEnabled and State.spectateTarget then
             local tHead = State.spectateTarget.Character and State.spectateTarget.Character:FindFirstChild("Head")
@@ -1705,15 +1573,17 @@ RunService.RenderStepped:Connect(function(delta)
                 local goalCF = CFrame.new(tHead.Position + Vector3.new(0, 3, 5), tHead.Position)
                 Camera.CFrame = Camera.CFrame:Lerp(goalCF, 0.12)
             end
+        else
+            stepAimbot()
         end
 
+        stepAngleBar()
         stepAutoFollow()
         stepGkWindow()
         stepAutoBall()
         stepControlBall()
         stepTPBall()
-        stepToolsReach()
-        stepHead()
+        stepZonesReach()
         stepSpin()
         stepSkillMode()
         stepTPSAlert()
@@ -1728,10 +1598,8 @@ end)
 task.spawn(function()
     while true do
         task.wait(CFG.scanCooldown)
-        pcall(function()
-            scanBalls(false)
-        end)
+        pcall(function() scanBalls(false) end)
     end
 end)
 
-notify("ZUNO HUB V3.8", uiOk and "Hub carregado com sucesso!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
+notify("ZUNO HUB V3.9", uiOk and "Hub atualizado com sucesso!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
