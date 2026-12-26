@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.9.3 (Sliders no Talo + Base V3.9 + Hotbar 1-7 + BF + Head + Perna + Torso + Super Chute + Aimbot + Angle Bar + RMB Camera)
+    ZUNO HUB - V3.9.4 (Sem Cooldown Local + Spam Tools + Sliders no Talo + Base V3.9)
     Paginas: Hitbox, Bola & Chute, Goleiros, Mira & Barra, Visual & TPS, Espectar
 ]]
 
@@ -74,7 +74,7 @@ local function notify(titleText, bodyText, durationSec)
 end
 
 -- ============================================================================
--- 2. CONFIGURACOES (BARRINHAS NO MAXIMO)
+-- 2. CONFIGURACOES (BARRINHAS NO MAXIMO + SEM COOLDOWN)
 -- ============================================================================
 local MAX_REACH_TOOLS = 250
 local MAX_REACH_ZONES = 200
@@ -104,6 +104,8 @@ local CFG = {
     controlBallEnabled = false,
     controlSpeed = 40,
     trainingMode = false,
+    noToolCooldown = true,
+    spamToolsEnabled = false,
 
     -- Goleiros
     autoCatchEnabled = false,
@@ -135,13 +137,13 @@ local CFG = {
     skillSpeed = 4,
     showFloatingBallBtn = true,
 
-    -- Timings & Teclas
-    scanCooldown = 0.25,
-    kickCooldown = 0.14,
-    stepCooldown = 0.10,
-    followCooldown = 0.08,
-    catchCooldown = 0.16,
-    diveCooldown = 0.55,
+    -- Timings zerados para spam sem trava
+    scanCooldown = 0.08,
+    kickCooldown = 0,
+    stepCooldown = 0,
+    followCooldown = 0,
+    catchCooldown = 0,
+    diveCooldown = 0,
     keyToggleGui = Enum.KeyCode.RightControl,
     keyToggleFollow = Enum.KeyCode.RightBracket
 }
@@ -260,6 +262,39 @@ local function getToolParts(tool)
         if desc:IsA("BasePart") then table.insert(parts, desc) end
     end
     return parts
+end
+
+local function bypassToolCooldownClient(tool)
+    if not CFG.noToolCooldown or not tool or not tool:IsA("Tool") then return end
+    pcall(function()
+        if tool:GetAttribute("Cooldown") ~= nil then tool:SetAttribute("Cooldown", 0) end
+        if tool:GetAttribute("Debounce") ~= nil then tool:SetAttribute("Debounce", false) end
+        if tool:GetAttribute("OnCooldown") ~= nil then tool:SetAttribute("OnCooldown", false) end
+        for _, v in ipairs(tool:GetDescendants()) do
+            if v:IsA("NumberValue") or v:IsA("IntValue") then
+                local ln = string.lower(v.Name)
+                if string.find(ln, "cool", 1, true) or string.find(ln, "cd", 1, true) or string.find(ln, "delay", 1, true) then
+                    v.Value = 0
+                end
+            elseif v:IsA("BoolValue") then
+                local ln = string.lower(v.Name)
+                if string.find(ln, "deb", 1, true) or string.find(ln, "cool", 1, true) or string.find(ln, "lock", 1, true) then
+                    v.Value = false
+                end
+            end
+        end
+    end)
+end
+
+local function pulseToolSpam(tool)
+    if not tool or not tool:IsA("Tool") then return end
+    bypassToolCooldownClient(tool)
+    pcall(function()
+        tool.Enabled = true
+        if type(tool.Activate) == "function" then
+            tool:Activate()
+        end
+    end)
 end
 
 local function isValidBallPart(inst)
@@ -445,6 +480,7 @@ local function triggerGkActionForTool(tool)
     if not isGkTool(tool) then return end
     State.activeGkTool = tool
     State.lastGkActionTime = tick()
+    bypassToolCooldownClient(tool)
 
     local origin = getAnchorPos()
     if not origin then return end
@@ -498,6 +534,7 @@ end
 local function onPlayerActionTriggered()
     State.lastActionPulse = tick()
     local tool = getEquippedTool()
+    if tool then bypassToolCooldownClient(tool) end
 
     if tool and isGkTool(tool) then
         triggerGkActionForTool(tool)
@@ -518,6 +555,7 @@ end
 
 local function hookToolActions(tool)
     if not tool or not tool:IsA("Tool") or State.toolConns[tool] then return end
+    bypassToolCooldownClient(tool)
     pcall(function()
         State.toolConns[tool] = tool.Activated:Connect(onPlayerActionTriggered)
     end)
@@ -537,10 +575,21 @@ local function bindPlayerTools()
     end)
 end
 
+local function stepSpamTools()
+    local tool = getEquippedTool()
+    if tool and CFG.noToolCooldown then
+        bypassToolCooldownClient(tool)
+    end
+    if not CFG.spamToolsEnabled then return end
+    if tool then
+        pulseToolSpam(tool)
+    end
+end
+
 local function stepZonesReach()
     local now = tick()
     if now - State.lastReachStep < CFG.stepCooldown then return end
-    if (now - State.lastActionPulse) > 0.28 then return end
+    if not CFG.spamToolsEnabled and (now - State.lastActionPulse) > 0.45 then return end
 
     local tool = getEquippedTool()
     local didHit = false
@@ -670,7 +719,7 @@ end
 local function stepGkWindow()
     if not CFG.autoCatchEnabled and not CFG.autoDiveEnabled then return end
     local gkTool = getEquippedGkTool()
-    if gkTool and (tick() - State.lastGkActionTime) <= 0.35 then
+    if gkTool and (CFG.noToolCooldown or (tick() - State.lastGkActionTime) <= 0.35) then
         triggerGkActionForTool(gkTool)
     end
 end
@@ -1081,7 +1130,7 @@ local function buildInterface()
     titleLbl.Size = UDim2.new(0.7, 0, 1, 0)
     titleLbl.Position = UDim2.new(0, 14, 0, 0)
     titleLbl.BackgroundTransparency = 1
-    titleLbl.Text = "ZUNO HUB V3.9.3 (TCS)"
+    titleLbl.Text = "ZUNO HUB V3.9.4 (NO CD)"
     titleLbl.TextColor3 = C_TEXT
     titleLbl.TextSize = 15
     titleLbl.Font = Enum.Font.GothamBold
@@ -1316,7 +1365,7 @@ local function buildInterface()
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    -- Hitbox (sliders bem altos)
+    -- Hitbox
     local tTouch = addToggle(pageHitbox, "Alcance Tools (Incl. GK)", CFG.touchEnabled, function(v) CFG.touchEnabled = v end)
     local sReach = addSlider(pageHitbox, "Alcance Tools", 2, MAX_REACH_TOOLS, CFG.reach, "studs", function(v) CFG.reach = v updateReachSphere() end)
     local tLeg = addToggle(pageHitbox, "Alcance Perna (Leg)", CFG.legEnabled, function(v) CFG.legEnabled = v end)
@@ -1326,7 +1375,9 @@ local function buildInterface()
     local tHead = addToggle(pageHitbox, "Alcance Head", CFG.headEnabled, function(v) CFG.headEnabled = v end)
     local sHeadReach = addSlider(pageHitbox, "Alcance Head", 2, MAX_REACH_ZONES, CFG.headReach, "studs", function(v) CFG.headReach = v end)
 
-    -- Bola & Chute
+    -- Bola & Chute (Sem Cooldown + Spam Tools)
+    local tNoCd = addToggle(pageBall, "Sem Cooldown Local (Tools)", CFG.noToolCooldown, function(v) CFG.noToolCooldown = v end)
+    local tSpamTools = addToggle(pageBall, "Spam Tools Automatico", CFG.spamToolsEnabled, function(v) CFG.spamToolsEnabled = v end)
     local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v) CFG.autoBallEnabled = v end)
     local sMag = addSlider(pageBall, "Forca AutoBall", 10, 300, CFG.magneticStrength, "pwr", function(v) CFG.magneticStrength = v end)
     local tKick = addToggle(pageBall, "Super Chute", CFG.kickEnabled, function(v) CFG.kickEnabled = v end)
@@ -1380,6 +1431,7 @@ local function buildInterface()
         tLeg:Set(CFG.legEnabled, true) sLegReach:Set(CFG.legReach, true)
         tTorso:Set(CFG.torsoEnabled, true) sTorsoReach:Set(CFG.torsoReach, true)
         tHead:Set(CFG.headEnabled, true) sHeadReach:Set(CFG.headReach, true)
+        tNoCd:Set(CFG.noToolCooldown, true) tSpamTools:Set(CFG.spamToolsEnabled, true)
         tAutoBall:Set(CFG.autoBallEnabled, true) sMag:Set(CFG.magneticStrength, true)
         tKick:Set(CFG.kickEnabled, true) sKick:Set(CFG.kickPower, true)
         tFollow:Set(CFG.autoFollowEnabled, true) sFollowStop:Set(CFG.followStopDist, true)
@@ -1388,7 +1440,7 @@ local function buildInterface()
         tAutoDive:Set(CFG.autoDiveEnabled, true) sDiveReach:Set(CFG.diveReach, true) sDiveSpeed:Set(CFG.diveSpeed, true) sDiveUp:Set(CFG.diveUpForce, true)
         tAimbot:Set(CFG.aimbotEnabled, true) sAimSmooth:Set(CFG.aimbotSmoothness, true) sAimDist:Set(CFG.aimbotMaxDist, true)
         tAngleBar:Set(CFG.angleBarEnabled, true) sAngleTarget:Set(CFG.angleBarTargetPct, true)
-        notify("ZUNO HUB V3.9.3", "Configuracoes resetadas.", 2)
+        notify("ZUNO HUB V3.9.4", "Configuracoes resetadas.", 2)
     end)
 
     -- Espectar
@@ -1570,6 +1622,7 @@ RunService.RenderStepped:Connect(function(delta)
             stepAimbot()
         end
 
+        stepSpamTools()
         stepAngleBar()
         stepAutoFollow()
         stepGkWindow()
@@ -1595,4 +1648,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.9.3", uiOk and "Todos os sliders aumentados no talo!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
+notify("ZUNO HUB V3.9.4", uiOk and "Sem cooldown local + Spam Tools pronto!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
