@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.9.1 (Hitbox Max Estavel + Hotbar 1-7 + BF + Head + Perna + Torso + Super Chute + Aimbot + Angle Bar + RMB Camera)
+    ZUNO HUB - V3.9.2 (Base V3.9 + Alcance Real Aumentado + Hotbar 1-7 + BF + Head + Perna + Torso + Super Chute + Aimbot + Angle Bar + RMB Camera)
     Paginas: Hitbox, Bola & Chute, Goleiros, Mira & Barra, Visual & TPS, Espectar
 ]]
 
@@ -74,26 +74,23 @@ local function notify(titleText, bodyText, durationSec)
 end
 
 -- ============================================================================
--- 2. CONFIGURACOES (LIMITES MAXIMOS ESTAVEIS)
+-- 2. CONFIGURACOES (ALCANCE AUMENTADO NA BASE V3.9)
 -- ============================================================================
-local LIMITS = {
-    reachMax = 65,
-    zoneMax = 55,
-    gkMax = 70
-}
+local MAX_REACH_TOOLS = 85
+local MAX_REACH_ZONES = 75
+local MAX_REACH_GK = 90
 
 local CFG = {
     -- Hitbox & Alcance por Zona
-    reach = 24,
+    reach = 36,
     touchEnabled = false,
     legEnabled = false,
-    legReach = 22,
+    legReach = 34,
     torsoEnabled = false,
-    torsoReach = 20,
+    torsoReach = 32,
     headEnabled = false,
-    headReach = 20,
+    headReach = 32,
     sphereEnabled = false,
-    antiBugClamp = true,
 
     -- Bola & Chute
     kickEnabled = false,
@@ -110,17 +107,17 @@ local CFG = {
 
     -- Goleiros
     autoCatchEnabled = false,
-    catchReach = 26,
+    catchReach = 40,
     catchPower = 4,
     autoDiveEnabled = false,
-    diveReach = 28,
+    diveReach = 42,
     diveSpeed = 42,
     diveUpForce = 11,
 
     -- Mira & Barra
     aimbotEnabled = false,
     aimbotSmoothness = 22,
-    aimbotMaxDist = 75,
+    aimbotMaxDist = 90,
     angleBarEnabled = false,
     angleBarTargetPct = 92,
 
@@ -141,7 +138,7 @@ local CFG = {
     -- Timings & Teclas
     scanCooldown = 0.25,
     kickCooldown = 0.14,
-    stepCooldown = 0.08,
+    stepCooldown = 0.10,
     followCooldown = 0.08,
     catchCooldown = 0.16,
     diveCooldown = 0.55,
@@ -347,14 +344,6 @@ end
 -- ============================================================================
 -- 5. ALCANCE POR ZONA, SUPER CHUTE, GK, AIMBOT E ANGLE BAR
 -- ============================================================================
-local function effectiveReach(rawReach, cap)
-    local r = math.max(tonumber(rawReach) or 18, 1)
-    if CFG.antiBugClamp then
-        return math.min(r, cap)
-    end
-    return r
-end
-
 local function triggerTouchOnPart(ball, part)
     if type(firetouchinterest) ~= "function" or not ball or not part then return end
     pcall(function()
@@ -401,7 +390,7 @@ local function fireStrongKickOnBalls(maxDist)
     local mult = (CFG.kickPower / 10) * CFG.superKickMult
     local horizSpeed = math.clamp(75 + (CFG.kickPower * 16) * mult, 75, 220)
     local upSpeed = math.clamp(11 + (CFG.kickPower * 4.0) * mult, 11, 46)
-    local kickRange = math.max(effectiveReach(maxDist or CFG.reach, LIMITS.reachMax), 2)
+    local kickRange = math.max(maxDist or CFG.reach, 2)
     local hitAny = false
 
     for _, ball in ipairs(list) do
@@ -425,38 +414,28 @@ local function fireStrongKickOnBalls(maxDist)
     return hitAny
 end
 
-local function applyReachZoneToBalls(reachRange, zoneName, cap)
+local function applyReachZoneToBalls(reachRange, zoneName)
     local zonePart = getZonePart(zoneName)
     local refPos = (zonePart and zonePart:IsA("BasePart")) and zonePart.Position or getAnchorPos()
     if not refPos then return false end
 
     local tool = getEquippedTool()
-    local maxR = effectiveReach(reachRange, cap or LIMITS.zoneMax)
+    local maxR = math.max(tonumber(reachRange) or CFG.reach, 1)
     local list = (#State.balls > 0) and State.balls or scanBalls(true)
     local toolParts = getToolParts(tool)
     local hitAny = false
 
-    -- Em alcances altos, prioriza as 2 bolas mais proximas para nao estourar o physics step
-    local candidates = {}
     for _, ball in ipairs(list) do
         if ball and ball.Parent and not ball.Anchored then
-            local d = (ball.Position - refPos).Magnitude
-            if d <= maxR then
-                table.insert(candidates, {ball = ball, d = d})
+            if (ball.Position - refPos).Magnitude <= maxR then
+                hitAny = true
+                if zonePart and zonePart:IsA("BasePart") then
+                    triggerTouchOnPart(ball, zonePart)
+                end
+                for _, tp in ipairs(toolParts) do
+                    if tp and tp.Parent then triggerTouchOnPart(ball, tp) end
+                end
             end
-        end
-    end
-    table.sort(candidates, function(a, b) return a.d < b.d end)
-    local limitCount = CFG.antiBugClamp and math.min(#candidates, 2) or #candidates
-
-    for i = 1, limitCount do
-        local ball = candidates[i].ball
-        hitAny = true
-        if zonePart and zonePart:IsA("BasePart") then
-            triggerTouchOnPart(ball, zonePart)
-        end
-        for _, tp in ipairs(toolParts) do
-            if tp and tp.Parent then triggerTouchOnPart(ball, tp) end
         end
     end
     return hitAny
@@ -474,12 +453,12 @@ local function triggerGkActionForTool(tool)
 
     if CFG.autoCatchEnabled and (tick() - State.lastCatch >= CFG.catchCooldown) then
         local catchPos = origin + (aimDir * 1.4)
-        local rCatch = effectiveReach(math.max(CFG.catchReach, CFG.reach), LIMITS.gkMax)
+        local rCatch = math.max(CFG.catchReach, CFG.reach)
         for _, ball in ipairs(list) do
             if ball and ball.Parent and not ball.Anchored then
                 if (ball.Position - origin).Magnitude <= rCatch then
                     State.lastCatch = tick()
-                    applyReachZoneToBalls(rCatch, "tool", LIMITS.gkMax)
+                    applyReachZoneToBalls(rCatch, "tool")
                     local toCatch = catchPos - ball.Position
                     local speed = math.clamp(18 + (CFG.catchPower * 6), 18, 75)
                     local vel = (toCatch.Magnitude > 0.1) and (toCatch.Unit * speed) or Vector3.zero
@@ -490,13 +469,13 @@ local function triggerGkActionForTool(tool)
     end
 
     if CFG.autoDiveEnabled and State.hrp and State.hrp.Parent and (tick() - State.lastDive >= CFG.diveCooldown) then
-        local rDive = effectiveReach(math.max(CFG.diveReach, CFG.reach), LIMITS.gkMax)
+        local rDive = math.max(CFG.diveReach, CFG.reach)
         for _, ball in ipairs(list) do
             if ball and ball.Parent and not ball.Anchored then
                 local toBall = ball.Position - origin
                 local dist = toBall.Magnitude
                 if dist <= rDive then
-                    applyReachZoneToBalls(rDive, "tool", LIMITS.gkMax)
+                    applyReachZoneToBalls(rDive, "tool")
                     if dist > 2.2 then
                         State.lastDive = tick()
                         local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
@@ -526,11 +505,11 @@ local function onPlayerActionTriggered()
 
     if CFG.touchEnabled then
         local rLim = (tool and isGkTool(tool)) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or CFG.reach
-        applyReachZoneToBalls(rLim, "tool", LIMITS.reachMax)
+        applyReachZoneToBalls(rLim, "tool")
     end
-    if CFG.legEnabled then applyReachZoneToBalls(CFG.legReach, "leg", LIMITS.zoneMax) end
-    if CFG.torsoEnabled then applyReachZoneToBalls(CFG.torsoReach, "torso", LIMITS.zoneMax) end
-    if CFG.headEnabled then applyReachZoneToBalls(CFG.headReach, "head", LIMITS.zoneMax) end
+    if CFG.legEnabled then applyReachZoneToBalls(CFG.legReach, "leg") end
+    if CFG.torsoEnabled then applyReachZoneToBalls(CFG.torsoReach, "torso") end
+    if CFG.headEnabled then applyReachZoneToBalls(CFG.headReach, "head") end
 
     if CFG.kickEnabled then
         fireStrongKickOnBalls(CFG.reach)
@@ -560,20 +539,19 @@ end
 
 local function stepZonesReach()
     local now = tick()
-    local cd = CFG.antiBugClamp and CFG.stepCooldown or math.max(CFG.stepCooldown * 0.65, 0.04)
-    if now - State.lastReachStep < cd then return end
+    if now - State.lastReachStep < CFG.stepCooldown then return end
     if (now - State.lastActionPulse) > 0.28 then return end
 
     local tool = getEquippedTool()
     local didHit = false
 
     if CFG.touchEnabled then
-        local rLim = (tool and isGkTool(tool)) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or CFG.reach
-        if applyReachZoneToBalls(rLim, "tool", LIMITS.reachMax) then didHit = true end
+        local rLim = (tool and isGkTool(tool)) and math.max(CFG.reach, CFG.catchReach, CFG.diveReach) or (tonumber(CFG.reach) or 36)
+        if applyReachZoneToBalls(rLim, "tool") then didHit = true end
     end
-    if CFG.legEnabled and applyReachZoneToBalls(CFG.legReach, "leg", LIMITS.zoneMax) then didHit = true end
-    if CFG.torsoEnabled and applyReachZoneToBalls(CFG.torsoReach, "torso", LIMITS.zoneMax) then didHit = true end
-    if CFG.headEnabled and applyReachZoneToBalls(CFG.headReach, "head", LIMITS.zoneMax) then didHit = true end
+    if CFG.legEnabled and applyReachZoneToBalls(CFG.legReach, "leg") then didHit = true end
+    if CFG.torsoEnabled and applyReachZoneToBalls(CFG.torsoReach, "torso") then didHit = true end
+    if CFG.headEnabled and applyReachZoneToBalls(CFG.headReach, "head") then didHit = true end
 
     if didHit then
         State.lastReachStep = now
@@ -868,13 +846,13 @@ local function updateReachSphere()
         p.Shape = Enum.PartType.Ball
         p.Anchored = true
         p.CanCollide = false
-        p.Transparency = 0.85
+        p.Transparency = 0.82
         p.Material = Enum.Material.ForceField
         p.Color = Color3.fromRGB(56, 189, 248)
         p.Parent = Workspace
         State.spherePart = p
     end
-    local diam = effectiveReach(CFG.reach, LIMITS.reachMax) * 2
+    local diam = CFG.reach * 2
     State.spherePart.Size = Vector3.new(diam, diam, diam)
 end
 
@@ -1103,7 +1081,7 @@ local function buildInterface()
     titleLbl.Size = UDim2.new(0.7, 0, 1, 0)
     titleLbl.Position = UDim2.new(0, 14, 0, 0)
     titleLbl.BackgroundTransparency = 1
-    titleLbl.Text = "ZUNO HUB V3.9.1 (MAX HITBOX)"
+    titleLbl.Text = "ZUNO HUB V3.9.2 (TCS)"
     titleLbl.TextColor3 = C_TEXT
     titleLbl.TextSize = 15
     titleLbl.Font = Enum.Font.GothamBold
@@ -1338,19 +1316,15 @@ local function buildInterface()
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    -- Hitbox (maximos estaveis)
-    local tAntiBug = addToggle(pageHitbox, "Anti-Bug Clamp (Estavel)", CFG.antiBugClamp, function(v)
-        CFG.antiBugClamp = v
-        updateReachSphere()
-    end)
+    -- Hitbox (alcances aumentados)
     local tTouch = addToggle(pageHitbox, "Alcance Tools (Incl. GK)", CFG.touchEnabled, function(v) CFG.touchEnabled = v end)
-    local sReach = addSlider(pageHitbox, "Alcance Tools", 2, LIMITS.reachMax, CFG.reach, "studs", function(v) CFG.reach = v updateReachSphere() end)
+    local sReach = addSlider(pageHitbox, "Alcance Tools", 2, MAX_REACH_TOOLS, CFG.reach, "studs", function(v) CFG.reach = v updateReachSphere() end)
     local tLeg = addToggle(pageHitbox, "Alcance Perna (Leg)", CFG.legEnabled, function(v) CFG.legEnabled = v end)
-    local sLegReach = addSlider(pageHitbox, "Alcance Perna", 2, LIMITS.zoneMax, CFG.legReach, "studs", function(v) CFG.legReach = v end)
+    local sLegReach = addSlider(pageHitbox, "Alcance Perna", 2, MAX_REACH_ZONES, CFG.legReach, "studs", function(v) CFG.legReach = v end)
     local tTorso = addToggle(pageHitbox, "Alcance Torso", CFG.torsoEnabled, function(v) CFG.torsoEnabled = v end)
-    local sTorsoReach = addSlider(pageHitbox, "Alcance Torso", 2, LIMITS.zoneMax, CFG.torsoReach, "studs", function(v) CFG.torsoReach = v end)
+    local sTorsoReach = addSlider(pageHitbox, "Alcance Torso", 2, MAX_REACH_ZONES, CFG.torsoReach, "studs", function(v) CFG.torsoReach = v end)
     local tHead = addToggle(pageHitbox, "Alcance Head", CFG.headEnabled, function(v) CFG.headEnabled = v end)
-    local sHeadReach = addSlider(pageHitbox, "Alcance Head", 2, LIMITS.zoneMax, CFG.headReach, "studs", function(v) CFG.headReach = v end)
+    local sHeadReach = addSlider(pageHitbox, "Alcance Head", 2, MAX_REACH_ZONES, CFG.headReach, "studs", function(v) CFG.headReach = v end)
 
     -- Bola & Chute
     local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v) CFG.autoBallEnabled = v end)
@@ -1369,17 +1343,17 @@ local function buildInterface()
 
     -- Goleiros
     local tAutoCatch = addToggle(pageGK, "AutoCatch (GK)", CFG.autoCatchEnabled, function(v) CFG.autoCatchEnabled = v end)
-    local sCatchReach = addSlider(pageGK, "Alcance Catch", 4, LIMITS.gkMax, CFG.catchReach, "studs", function(v) CFG.catchReach = v end)
+    local sCatchReach = addSlider(pageGK, "Alcance Catch", 4, MAX_REACH_GK, CFG.catchReach, "studs", function(v) CFG.catchReach = v end)
     local sCatchPower = addSlider(pageGK, "Forca AutoCatch", 1, 10, CFG.catchPower, "lvl", function(v) CFG.catchPower = v end)
     local tAutoDive = addToggle(pageGK, "AutoDive (GK)", CFG.autoDiveEnabled, function(v) CFG.autoDiveEnabled = v end)
-    local sDiveReach = addSlider(pageGK, "Alcance Dive", 5, LIMITS.gkMax, CFG.diveReach, "studs", function(v) CFG.diveReach = v end)
+    local sDiveReach = addSlider(pageGK, "Alcance Dive", 5, MAX_REACH_GK, CFG.diveReach, "studs", function(v) CFG.diveReach = v end)
     local sDiveSpeed = addSlider(pageGK, "Velocidade AutoDive", 20, 80, CFG.diveSpeed, "spd", function(v) CFG.diveSpeed = v end)
     local sDiveUp = addSlider(pageGK, "Impulso Vertical Dive", 4, 25, CFG.diveUpForce, "up", function(v) CFG.diveUpForce = v end)
 
     -- Mira & Barra
     local tAimbot = addToggle(pageAim, "Aimbot Suave (Bola)", CFG.aimbotEnabled, function(v) CFG.aimbotEnabled = v end)
     local sAimSmooth = addSlider(pageAim, "Suavidade Aimbot", 5, 80, CFG.aimbotSmoothness, "%", function(v) CFG.aimbotSmoothness = v end)
-    local sAimDist = addSlider(pageAim, "Distancia Maxima Aimbot", 15, 130, CFG.aimbotMaxDist, "studs", function(v) CFG.aimbotMaxDist = v end)
+    local sAimDist = addSlider(pageAim, "Distancia Maxima Aimbot", 15, 140, CFG.aimbotMaxDist, "studs", function(v) CFG.aimbotMaxDist = v end)
     local tAngleBar = addToggle(pageAim, "Angle Bar Perfect (HUD)", CFG.angleBarEnabled, function(v) CFG.angleBarEnabled = v end)
     local sAngleTarget = addSlider(pageAim, "Alvo da Barra", 50, 100, CFG.angleBarTargetPct, "%", function(v) CFG.angleBarTargetPct = v end)
 
@@ -1402,7 +1376,6 @@ local function buildInterface()
     addButton(pageVisual, "Resetar Configuracoes", function()
         for k, v in pairs(DEFAULT_CFG) do CFG[k] = v end
         stopRGB() applyFOV() updateReachSphere() updateFloatFollowButton()
-        tAntiBug:Set(CFG.antiBugClamp, true)
         tTouch:Set(CFG.touchEnabled, true) sReach:Set(CFG.reach, true)
         tLeg:Set(CFG.legEnabled, true) sLegReach:Set(CFG.legReach, true)
         tTorso:Set(CFG.torsoEnabled, true) sTorsoReach:Set(CFG.torsoReach, true)
@@ -1415,7 +1388,7 @@ local function buildInterface()
         tAutoDive:Set(CFG.autoDiveEnabled, true) sDiveReach:Set(CFG.diveReach, true) sDiveSpeed:Set(CFG.diveSpeed, true) sDiveUp:Set(CFG.diveUpForce, true)
         tAimbot:Set(CFG.aimbotEnabled, true) sAimSmooth:Set(CFG.aimbotSmoothness, true) sAimDist:Set(CFG.aimbotMaxDist, true)
         tAngleBar:Set(CFG.angleBarEnabled, true) sAngleTarget:Set(CFG.angleBarTargetPct, true)
-        notify("ZUNO HUB V3.9.1", "Configuracoes resetadas.", 2)
+        notify("ZUNO HUB V3.9.2", "Configuracoes resetadas.", 2)
     end)
 
     -- Espectar
@@ -1622,4 +1595,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.9.1", uiOk and "Hitbox no limite estavel!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
+notify("ZUNO HUB V3.9.2", uiOk and "Voltou na V3.9 com alcance aumentado!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
