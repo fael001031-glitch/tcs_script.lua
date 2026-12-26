@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.9.2 (Base V3.9 + Alcance Real Aumentado + Hotbar 1-7 + BF + Head + Perna + Torso + Super Chute + Aimbot + Angle Bar + RMB Camera)
+    ZUNO HUB - V3.9.3 (Sliders no Talo + Base V3.9 + Hotbar 1-7 + BF + Head + Perna + Torso + Super Chute + Aimbot + Angle Bar + RMB Camera)
     Paginas: Hitbox, Bola & Chute, Goleiros, Mira & Barra, Visual & TPS, Espectar
 ]]
 
@@ -74,11 +74,11 @@ local function notify(titleText, bodyText, durationSec)
 end
 
 -- ============================================================================
--- 2. CONFIGURACOES (ALCANCE AUMENTADO NA BASE V3.9)
+-- 2. CONFIGURACOES (BARRINHAS NO MAXIMO)
 -- ============================================================================
-local MAX_REACH_TOOLS = 85
-local MAX_REACH_ZONES = 75
-local MAX_REACH_GK = 90
+local MAX_REACH_TOOLS = 250
+local MAX_REACH_ZONES = 200
+local MAX_REACH_GK = 250
 
 local CFG = {
     -- Hitbox & Alcance por Zona
@@ -117,7 +117,7 @@ local CFG = {
     -- Mira & Barra
     aimbotEnabled = false,
     aimbotSmoothness = 22,
-    aimbotMaxDist = 90,
+    aimbotMaxDist = 120,
     angleBarEnabled = false,
     angleBarTargetPct = 92,
 
@@ -388,8 +388,8 @@ local function fireStrongKickOnBalls(maxDist)
     local list = (#State.balls > 0) and State.balls or scanBalls(true)
     local aimDir = getAimDirection()
     local mult = (CFG.kickPower / 10) * CFG.superKickMult
-    local horizSpeed = math.clamp(75 + (CFG.kickPower * 16) * mult, 75, 220)
-    local upSpeed = math.clamp(11 + (CFG.kickPower * 4.0) * mult, 11, 46)
+    local horizSpeed = math.clamp(75 + (CFG.kickPower * 16) * mult, 75, 260)
+    local upSpeed = math.clamp(11 + (CFG.kickPower * 4.0) * mult, 11, 60)
     local kickRange = math.max(maxDist or CFG.reach, 2)
     local hitAny = false
 
@@ -460,7 +460,7 @@ local function triggerGkActionForTool(tool)
                     State.lastCatch = tick()
                     applyReachZoneToBalls(rCatch, "tool")
                     local toCatch = catchPos - ball.Position
-                    local speed = math.clamp(18 + (CFG.catchPower * 6), 18, 75)
+                    local speed = math.clamp(18 + (CFG.catchPower * 6), 18, 120)
                     local vel = (toCatch.Magnitude > 0.1) and (toCatch.Unit * speed) or Vector3.zero
                     gentleBallImpulse(ball, vel, 0.55)
                 end
@@ -579,7 +579,7 @@ local function stepAimbot()
     if bestBall then
         local goalPos = bestBall.Position + Vector3.new(0, 1.35, 0)
         local goalCF = CFrame.lookAt(Camera.CFrame.Position, goalPos)
-        local alpha = math.clamp(CFG.aimbotSmoothness / 100, 0.03, 0.65)
+        local alpha = math.clamp(CFG.aimbotSmoothness / 100, 0.03, 1)
         pcall(function()
             Camera.CFrame = Camera.CFrame:Lerp(goalCF, alpha)
         end)
@@ -651,9 +651,9 @@ local function stepAutoBall()
             local flatDist = flatDelta.Magnitude
             local heightDiff = math.abs(ball.Position.Y - origin.Y)
             if flatDist <= 4.2 and flatDist > 2.4 and heightDiff <= 2.5 then
-                local strengthScale = math.clamp(CFG.magneticStrength / 240, 0.015, 0.08)
+                local strengthScale = math.clamp(CFG.magneticStrength / 240, 0.015, 0.20)
                 local curVel = ball.AssemblyLinearVelocity
-                local desiredSpeed = math.clamp(flatDist * 0.85, 1.2, 3.2)
+                local desiredSpeed = math.clamp(flatDist * 0.85, 1.2, 6.0)
                 local desiredVel = flatDelta.Unit * desiredSpeed
                 pcall(function()
                     ball.AssemblyLinearVelocity = Vector3.new(
@@ -846,7 +846,7 @@ local function updateReachSphere()
         p.Shape = Enum.PartType.Ball
         p.Anchored = true
         p.CanCollide = false
-        p.Transparency = 0.82
+        p.Transparency = 0.85
         p.Material = Enum.Material.ForceField
         p.Color = Color3.fromRGB(56, 189, 248)
         p.Parent = Workspace
@@ -1081,7 +1081,7 @@ local function buildInterface()
     titleLbl.Size = UDim2.new(0.7, 0, 1, 0)
     titleLbl.Position = UDim2.new(0, 14, 0, 0)
     titleLbl.BackgroundTransparency = 1
-    titleLbl.Text = "ZUNO HUB V3.9.2 (TCS)"
+    titleLbl.Text = "ZUNO HUB V3.9.3 (TCS)"
     titleLbl.TextColor3 = C_TEXT
     titleLbl.TextSize = 15
     titleLbl.Font = Enum.Font.GothamBold
@@ -1316,7 +1316,7 @@ local function buildInterface()
     local pageVisual = createPage("Visual & TPS")
     local pageSpec = createPage("Espectar")
 
-    -- Hitbox (alcances aumentados)
+    -- Hitbox (sliders bem altos)
     local tTouch = addToggle(pageHitbox, "Alcance Tools (Incl. GK)", CFG.touchEnabled, function(v) CFG.touchEnabled = v end)
     local sReach = addSlider(pageHitbox, "Alcance Tools", 2, MAX_REACH_TOOLS, CFG.reach, "studs", function(v) CFG.reach = v updateReachSphere() end)
     local tLeg = addToggle(pageHitbox, "Alcance Perna (Leg)", CFG.legEnabled, function(v) CFG.legEnabled = v end)
@@ -1328,12 +1328,12 @@ local function buildInterface()
 
     -- Bola & Chute
     local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v) CFG.autoBallEnabled = v end)
-    local sMag = addSlider(pageBall, "Forca AutoBall", 10, 120, CFG.magneticStrength, "pwr", function(v) CFG.magneticStrength = v end)
+    local sMag = addSlider(pageBall, "Forca AutoBall", 10, 300, CFG.magneticStrength, "pwr", function(v) CFG.magneticStrength = v end)
     local tKick = addToggle(pageBall, "Super Chute", CFG.kickEnabled, function(v) CFG.kickEnabled = v end)
-    local sKick = addSlider(pageBall, "Forca do Chute", 1, 10, CFG.kickPower, "lvl", function(v) CFG.kickPower = v end)
+    local sKick = addSlider(pageBall, "Forca do Chute", 1, 30, CFG.kickPower, "lvl", function(v) CFG.kickPower = v end)
     local tFollow = addToggle(pageBall, "Auto Seguir Bola", CFG.autoFollowEnabled, function(v) setAutoFollow(v) end)
     State.uiReferences.followToggle = tFollow
-    local sFollowStop = addSlider(pageBall, "Distancia Parada Seguir", 2, 12, CFG.followStopDist, "studs", function(v) CFG.followStopDist = v end)
+    local sFollowStop = addSlider(pageBall, "Distancia Parada Seguir", 2, 30, CFG.followStopDist, "studs", function(v) CFG.followStopDist = v end)
     local tTpBall = addToggle(pageBall, "TP Bola Automatico", CFG.tpBallEnabled, function(v) CFG.tpBallEnabled = v end)
     local tCtrlBall = addToggle(pageBall, "Controlar Bola (WASD/E/Q)", CFG.controlBallEnabled, function(v)
         CFG.controlBallEnabled = v
@@ -1344,18 +1344,18 @@ local function buildInterface()
     -- Goleiros
     local tAutoCatch = addToggle(pageGK, "AutoCatch (GK)", CFG.autoCatchEnabled, function(v) CFG.autoCatchEnabled = v end)
     local sCatchReach = addSlider(pageGK, "Alcance Catch", 4, MAX_REACH_GK, CFG.catchReach, "studs", function(v) CFG.catchReach = v end)
-    local sCatchPower = addSlider(pageGK, "Forca AutoCatch", 1, 10, CFG.catchPower, "lvl", function(v) CFG.catchPower = v end)
+    local sCatchPower = addSlider(pageGK, "Forca AutoCatch", 1, 30, CFG.catchPower, "lvl", function(v) CFG.catchPower = v end)
     local tAutoDive = addToggle(pageGK, "AutoDive (GK)", CFG.autoDiveEnabled, function(v) CFG.autoDiveEnabled = v end)
     local sDiveReach = addSlider(pageGK, "Alcance Dive", 5, MAX_REACH_GK, CFG.diveReach, "studs", function(v) CFG.diveReach = v end)
-    local sDiveSpeed = addSlider(pageGK, "Velocidade AutoDive", 20, 80, CFG.diveSpeed, "spd", function(v) CFG.diveSpeed = v end)
-    local sDiveUp = addSlider(pageGK, "Impulso Vertical Dive", 4, 25, CFG.diveUpForce, "up", function(v) CFG.diveUpForce = v end)
+    local sDiveSpeed = addSlider(pageGK, "Velocidade AutoDive", 20, 150, CFG.diveSpeed, "spd", function(v) CFG.diveSpeed = v end)
+    local sDiveUp = addSlider(pageGK, "Impulso Vertical Dive", 4, 60, CFG.diveUpForce, "up", function(v) CFG.diveUpForce = v end)
 
     -- Mira & Barra
     local tAimbot = addToggle(pageAim, "Aimbot Suave (Bola)", CFG.aimbotEnabled, function(v) CFG.aimbotEnabled = v end)
-    local sAimSmooth = addSlider(pageAim, "Suavidade Aimbot", 5, 80, CFG.aimbotSmoothness, "%", function(v) CFG.aimbotSmoothness = v end)
-    local sAimDist = addSlider(pageAim, "Distancia Maxima Aimbot", 15, 140, CFG.aimbotMaxDist, "studs", function(v) CFG.aimbotMaxDist = v end)
+    local sAimSmooth = addSlider(pageAim, "Suavidade Aimbot", 5, 100, CFG.aimbotSmoothness, "%", function(v) CFG.aimbotSmoothness = v end)
+    local sAimDist = addSlider(pageAim, "Distancia Maxima Aimbot", 15, 300, CFG.aimbotMaxDist, "studs", function(v) CFG.aimbotMaxDist = v end)
     local tAngleBar = addToggle(pageAim, "Angle Bar Perfect (HUD)", CFG.angleBarEnabled, function(v) CFG.angleBarEnabled = v end)
-    local sAngleTarget = addSlider(pageAim, "Alvo da Barra", 50, 100, CFG.angleBarTargetPct, "%", function(v) CFG.angleBarTargetPct = v end)
+    local sAngleTarget = addSlider(pageAim, "Alvo da Barra", 1, 100, CFG.angleBarTargetPct, "%", function(v) CFG.angleBarTargetPct = v end)
 
     -- Visual & TPS
     addToggle(pageVisual, "Mostrar Esfera Reach", CFG.sphereEnabled, function(v) CFG.sphereEnabled = v updateReachSphere() end)
@@ -1363,12 +1363,12 @@ local function buildInterface()
     addToggle(pageVisual, "ESP Apenas Treino", CFG.espTrainingOnly, function(v) CFG.espTrainingOnly = v end)
     addToggle(pageVisual, "Alerta TPS", CFG.tpsAlertEnabled, function(v) CFG.tpsAlertEnabled = v if not v and State.tpsGui then State.tpsGui.Visible = false end end)
     addToggle(pageVisual, "Spin Mode", CFG.spinEnabled, function(v) CFG.spinEnabled = v State.spinAngle = 0 end)
-    addSlider(pageVisual, "Velocidade Spin", 1, 10, CFG.spinSpeed, "x", function(v) CFG.spinSpeed = v end)
+    addSlider(pageVisual, "Velocidade Spin", 1, 25, CFG.spinSpeed, "x", function(v) CFG.spinSpeed = v end)
     addToggle(pageVisual, "Skill Mode", CFG.skillModeEnabled, function(v) CFG.skillModeEnabled = v State.skillPhase = 0 State.skillTimer = 0 end)
-    addSlider(pageVisual, "Velocidade Skill", 1, 10, CFG.skillSpeed, "x", function(v) CFG.skillSpeed = v end)
+    addSlider(pageVisual, "Velocidade Skill", 1, 25, CFG.skillSpeed, "x", function(v) CFG.skillSpeed = v end)
     addToggle(pageVisual, "RGB Player", CFG.rgbEnabled, function(v) CFG.rgbEnabled = v if v then startRGB() else stopRGB() end end)
     addToggle(pageVisual, "FOV Customizado", CFG.fovEnabled, function(v) CFG.fovEnabled = v applyFOV() end)
-    addSlider(pageVisual, "Valor FOV", 40, 120, CFG.fovValue, "deg", function(v) CFG.fovValue = v if CFG.fovEnabled then applyFOV() end end)
+    addSlider(pageVisual, "Valor FOV", 40, 140, CFG.fovValue, "deg", function(v) CFG.fovValue = v if CFG.fovEnabled then applyFOV() end end)
     addToggle(pageVisual, "Botao Flutuante Seguir", CFG.showFloatingBallBtn, function(v)
         CFG.showFloatingBallBtn = v
         if State.uiReferences.floatBtn then State.uiReferences.floatBtn.Visible = v end
@@ -1388,7 +1388,7 @@ local function buildInterface()
         tAutoDive:Set(CFG.autoDiveEnabled, true) sDiveReach:Set(CFG.diveReach, true) sDiveSpeed:Set(CFG.diveSpeed, true) sDiveUp:Set(CFG.diveUpForce, true)
         tAimbot:Set(CFG.aimbotEnabled, true) sAimSmooth:Set(CFG.aimbotSmoothness, true) sAimDist:Set(CFG.aimbotMaxDist, true)
         tAngleBar:Set(CFG.angleBarEnabled, true) sAngleTarget:Set(CFG.angleBarTargetPct, true)
-        notify("ZUNO HUB V3.9.2", "Configuracoes resetadas.", 2)
+        notify("ZUNO HUB V3.9.3", "Configuracoes resetadas.", 2)
     end)
 
     -- Espectar
@@ -1595,4 +1595,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.9.2", uiOk and "Voltou na V3.9 com alcance aumentado!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
+notify("ZUNO HUB V3.9.3", uiOk and "Todos os sliders aumentados no talo!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
