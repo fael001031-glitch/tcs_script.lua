@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.9.4 (Sem Cooldown Local + Spam Tools + Sliders no Talo + Base V3.9)
+    ZUNO HUB - V3.9.5 (Fix Tools React + Sliders no Talo + Base V3.9)
     Paginas: Hitbox, Bola & Chute, Goleiros, Mira & Barra, Visual & TPS, Espectar
 ]]
 
@@ -74,7 +74,7 @@ local function notify(titleText, bodyText, durationSec)
 end
 
 -- ============================================================================
--- 2. CONFIGURACOES (BARRINHAS NO MAXIMO + SEM COOLDOWN)
+-- 2. CONFIGURACOES (BARRINHAS NO MAXIMO + FIX REACT TOOLS)
 -- ============================================================================
 local MAX_REACH_TOOLS = 250
 local MAX_REACH_ZONES = 200
@@ -104,8 +104,9 @@ local CFG = {
     controlBallEnabled = false,
     controlSpeed = 40,
     trainingMode = false,
-    noToolCooldown = true,
+    noToolCooldown = false,
     spamToolsEnabled = false,
+    spamInterval = 0.12,
 
     -- Goleiros
     autoCatchEnabled = false,
@@ -137,13 +138,13 @@ local CFG = {
     skillSpeed = 4,
     showFloatingBallBtn = true,
 
-    -- Timings zerados para spam sem trava
-    scanCooldown = 0.08,
-    kickCooldown = 0,
-    stepCooldown = 0,
-    followCooldown = 0,
-    catchCooldown = 0,
-    diveCooldown = 0,
+    -- Timings
+    scanCooldown = 0.20,
+    kickCooldown = 0.06,
+    stepCooldown = 0.04,
+    followCooldown = 0.05,
+    catchCooldown = 0.08,
+    diveCooldown = 0.35,
     keyToggleGui = Enum.KeyCode.RightControl,
     keyToggleFollow = Enum.KeyCode.RightBracket
 }
@@ -175,6 +176,7 @@ local State = {
     lastFollowMove = 0,
     lastCatch = 0,
     lastDive = 0,
+    lastSpam = 0,
     lastActionPulse = 0,
     lastGkActionTime = 0,
     activeGkTool = nil,
@@ -195,7 +197,8 @@ local State = {
     tpsGui = nil,
     angleBarGui = nil,
     uiReferences = {},
-    toolConns = {}
+    toolConns = {},
+    containerConns = {}
 }
 
 local NON_GK_ACTION_TOOLS = {
@@ -264,36 +267,12 @@ local function getToolParts(tool)
     return parts
 end
 
-local function bypassToolCooldownClient(tool)
+local function safeClearToolDebounce(tool)
     if not CFG.noToolCooldown or not tool or not tool:IsA("Tool") then return end
     pcall(function()
-        if tool:GetAttribute("Cooldown") ~= nil then tool:SetAttribute("Cooldown", 0) end
-        if tool:GetAttribute("Debounce") ~= nil then tool:SetAttribute("Debounce", false) end
-        if tool:GetAttribute("OnCooldown") ~= nil then tool:SetAttribute("OnCooldown", false) end
-        for _, v in ipairs(tool:GetDescendants()) do
-            if v:IsA("NumberValue") or v:IsA("IntValue") then
-                local ln = string.lower(v.Name)
-                if string.find(ln, "cool", 1, true) or string.find(ln, "cd", 1, true) or string.find(ln, "delay", 1, true) then
-                    v.Value = 0
-                end
-            elseif v:IsA("BoolValue") then
-                local ln = string.lower(v.Name)
-                if string.find(ln, "deb", 1, true) or string.find(ln, "cool", 1, true) or string.find(ln, "lock", 1, true) then
-                    v.Value = false
-                end
-            end
-        end
-    end)
-end
-
-local function pulseToolSpam(tool)
-    if not tool or not tool:IsA("Tool") then return end
-    bypassToolCooldownClient(tool)
-    pcall(function()
-        tool.Enabled = true
-        if type(tool.Activate) == "function" then
-            tool:Activate()
-        end
+        if tool.Enabled == false then tool.Enabled = true end
+        if tool:GetAttribute("Debounce") == true then tool:SetAttribute("Debounce", false) end
+        if tool:GetAttribute("OnCooldown") == true then tool:SetAttribute("OnCooldown", false) end
     end)
 end
 
@@ -432,10 +411,12 @@ local function fireStrongKickOnBalls(maxDist)
         if ball and ball.Parent and not ball.Anchored then
             if (ball.Position - origin).Magnitude <= kickRange then
                 hitAny = true
-                for _, tp in ipairs(getToolParts(tool)) do
-                    if tp and tp.Parent then triggerTouchOnPart(ball, tp) end
-                end
-                if State.hrp and State.hrp.Parent then
+                local toolParts = getToolParts(tool)
+                if #toolParts > 0 then
+                    for _, tp in ipairs(toolParts) do
+                        if tp and tp.Parent then triggerTouchOnPart(ball, tp) end
+                    end
+                elseif State.hrp and State.hrp.Parent then
                     triggerTouchOnPart(ball, State.hrp)
                 end
                 pcall(function()
@@ -467,8 +448,12 @@ local function applyReachZoneToBalls(reachRange, zoneName)
                 if zonePart and zonePart:IsA("BasePart") then
                     triggerTouchOnPart(ball, zonePart)
                 end
-                for _, tp in ipairs(toolParts) do
-                    if tp and tp.Parent then triggerTouchOnPart(ball, tp) end
+                if #toolParts > 0 then
+                    for _, tp in ipairs(toolParts) do
+                        if tp and tp.Parent then triggerTouchOnPart(ball, tp) end
+                    end
+                elseif State.hrp and State.hrp.Parent then
+                    triggerTouchOnPart(ball, State.hrp)
                 end
             end
         end
@@ -480,7 +465,7 @@ local function triggerGkActionForTool(tool)
     if not isGkTool(tool) then return end
     State.activeGkTool = tool
     State.lastGkActionTime = tick()
-    bypassToolCooldownClient(tool)
+    safeClearToolDebounce(tool)
 
     local origin = getAnchorPos()
     if not origin then return end
@@ -534,7 +519,7 @@ end
 local function onPlayerActionTriggered()
     State.lastActionPulse = tick()
     local tool = getEquippedTool()
-    if tool then bypassToolCooldownClient(tool) end
+    if tool then safeClearToolDebounce(tool) end
 
     if tool and isGkTool(tool) then
         triggerGkActionForTool(tool)
@@ -555,41 +540,53 @@ end
 
 local function hookToolActions(tool)
     if not tool or not tool:IsA("Tool") or State.toolConns[tool] then return end
-    bypassToolCooldownClient(tool)
     pcall(function()
         State.toolConns[tool] = tool.Activated:Connect(onPlayerActionTriggered)
     end)
 end
 
+local function clearContainerConns()
+    for _, conn in ipairs(State.containerConns) do
+        pcall(function() conn:Disconnect() end)
+    end
+    State.containerConns = {}
+end
+
 local function bindPlayerTools()
+    clearContainerConns()
     pcall(function()
         local backpack = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
         if backpack then
             for _, item in ipairs(backpack:GetChildren()) do hookToolActions(item) end
-            backpack.ChildAdded:Connect(hookToolActions)
+            table.insert(State.containerConns, backpack.ChildAdded:Connect(hookToolActions))
         end
         if State.character then
             for _, item in ipairs(State.character:GetChildren()) do hookToolActions(item) end
-            State.character.ChildAdded:Connect(hookToolActions)
+            table.insert(State.containerConns, State.character.ChildAdded:Connect(hookToolActions))
         end
     end)
 end
 
 local function stepSpamTools()
-    local tool = getEquippedTool()
-    if tool and CFG.noToolCooldown then
-        bypassToolCooldownClient(tool)
-    end
     if not CFG.spamToolsEnabled then return end
-    if tool then
-        pulseToolSpam(tool)
-    end
+    local now = tick()
+    if now - State.lastSpam < CFG.spamInterval then return end
+    local tool = getEquippedTool()
+    if not tool then return end
+    State.lastSpam = now
+    safeClearToolDebounce(tool)
+    pcall(function()
+        if type(tool.Activate) == "function" then
+            tool:Activate()
+        end
+    end)
+    onPlayerActionTriggered()
 end
 
 local function stepZonesReach()
     local now = tick()
     if now - State.lastReachStep < CFG.stepCooldown then return end
-    if not CFG.spamToolsEnabled and (now - State.lastActionPulse) > 0.45 then return end
+    if not CFG.spamToolsEnabled and (now - State.lastActionPulse) > 0.60 then return end
 
     local tool = getEquippedTool()
     local didHit = false
@@ -719,7 +716,7 @@ end
 local function stepGkWindow()
     if not CFG.autoCatchEnabled and not CFG.autoDiveEnabled then return end
     local gkTool = getEquippedGkTool()
-    if gkTool and (CFG.noToolCooldown or (tick() - State.lastGkActionTime) <= 0.35) then
+    if gkTool and (tick() - State.lastGkActionTime) <= 0.35 then
         triggerGkActionForTool(gkTool)
     end
 end
@@ -1130,7 +1127,7 @@ local function buildInterface()
     titleLbl.Size = UDim2.new(0.7, 0, 1, 0)
     titleLbl.Position = UDim2.new(0, 14, 0, 0)
     titleLbl.BackgroundTransparency = 1
-    titleLbl.Text = "ZUNO HUB V3.9.4 (NO CD)"
+    titleLbl.Text = "ZUNO HUB V3.9.5 (FIX TOOLS)"
     titleLbl.TextColor3 = C_TEXT
     titleLbl.TextSize = 15
     titleLbl.Font = Enum.Font.GothamBold
@@ -1375,9 +1372,9 @@ local function buildInterface()
     local tHead = addToggle(pageHitbox, "Alcance Head", CFG.headEnabled, function(v) CFG.headEnabled = v end)
     local sHeadReach = addSlider(pageHitbox, "Alcance Head", 2, MAX_REACH_ZONES, CFG.headReach, "studs", function(v) CFG.headReach = v end)
 
-    -- Bola & Chute (Sem Cooldown + Spam Tools)
-    local tNoCd = addToggle(pageBall, "Sem Cooldown Local (Tools)", CFG.noToolCooldown, function(v) CFG.noToolCooldown = v end)
-    local tSpamTools = addToggle(pageBall, "Spam Tools Automatico", CFG.spamToolsEnabled, function(v) CFG.spamToolsEnabled = v end)
+    -- Bola & Chute
+    local tNoCd = addToggle(pageBall, "Limpar Debounce Local (Tools)", CFG.noToolCooldown, function(v) CFG.noToolCooldown = v end)
+    local tSpamTools = addToggle(pageBall, "Spam Tools (0.12s)", CFG.spamToolsEnabled, function(v) CFG.spamToolsEnabled = v end)
     local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v) CFG.autoBallEnabled = v end)
     local sMag = addSlider(pageBall, "Forca AutoBall", 10, 300, CFG.magneticStrength, "pwr", function(v) CFG.magneticStrength = v end)
     local tKick = addToggle(pageBall, "Super Chute", CFG.kickEnabled, function(v) CFG.kickEnabled = v end)
@@ -1440,7 +1437,7 @@ local function buildInterface()
         tAutoDive:Set(CFG.autoDiveEnabled, true) sDiveReach:Set(CFG.diveReach, true) sDiveSpeed:Set(CFG.diveSpeed, true) sDiveUp:Set(CFG.diveUpForce, true)
         tAimbot:Set(CFG.aimbotEnabled, true) sAimSmooth:Set(CFG.aimbotSmoothness, true) sAimDist:Set(CFG.aimbotMaxDist, true)
         tAngleBar:Set(CFG.angleBarEnabled, true) sAngleTarget:Set(CFG.angleBarTargetPct, true)
-        notify("ZUNO HUB V3.9.4", "Configuracoes resetadas.", 2)
+        notify("ZUNO HUB V3.9.5", "Configuracoes resetadas.", 2)
     end)
 
     -- Espectar
@@ -1648,4 +1645,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.9.4", uiOk and "Sem cooldown local + Spam Tools pronto!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
+notify("ZUNO HUB V3.9.5", uiOk and "React das tools restaurado!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
