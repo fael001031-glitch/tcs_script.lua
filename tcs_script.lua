@@ -1,5 +1,5 @@
 --[[
-    ZUNO HUB - V3.9.6 (Anti-Bug no Spam + Auto-Fix no RTP + Sliders no Talo + Base V3.9)
+    ZUNO HUB - V3.9.7 (Anti-Afundar + Fix RTP Tool Sumida + Sliders no Talo)
     Paginas: Hitbox, Bola & Chute, Goleiros, Mira & Barra, Visual & TPS, Espectar
 ]]
 
@@ -106,7 +106,7 @@ local CFG = {
     trainingMode = false,
     noToolCooldown = false,
     spamToolsEnabled = false,
-    spamInterval = 0.18,
+    spamInterval = 0.22,
 
     -- Goleiros
     autoCatchEnabled = false,
@@ -138,13 +138,13 @@ local CFG = {
     skillSpeed = 4,
     showFloatingBallBtn = true,
 
-    -- Timings seguros (evita bugar no chao)
-    scanCooldown = 0.25,
-    kickCooldown = 0.10,
-    stepCooldown = 0.08,
-    followCooldown = 0.06,
-    catchCooldown = 0.12,
-    diveCooldown = 0.45,
+    -- Timings seguros
+    scanCooldown = 0.30,
+    kickCooldown = 0.14,
+    stepCooldown = 0.10,
+    followCooldown = 0.12,
+    catchCooldown = 0.16,
+    diveCooldown = 0.65,
     keyToggleGui = Enum.KeyCode.RightControl,
     keyToggleFollow = Enum.KeyCode.RightBracket
 }
@@ -170,6 +170,7 @@ local State = {
     character = nil,
     hrp = nil,
     humanoid = nil,
+    lastSafePos = nil,
     balls = {},
     lastScan = 0,
     lastKick = 0,
@@ -199,7 +200,8 @@ local State = {
     angleBarGui = nil,
     uiReferences = {},
     toolConns = {},
-    containerConns = {}
+    containerConns = {},
+    rtpBusy = false
 }
 
 local NON_GK_ACTION_TOOLS = {
@@ -224,6 +226,9 @@ local function refreshCharacter()
     State.character = char
     State.hrp = char and char:FindFirstChild("HumanoidRootPart") or nil
     State.humanoid = char and char:FindFirstChildOfClass("Humanoid") or nil
+    if State.hrp and State.hrp.Position.Y > -50 then
+        State.lastSafePos = State.hrp.Position
+    end
 end
 
 local function clearToolConns()
@@ -505,7 +510,6 @@ local function triggerGkActionForTool(tool)
         end
     end
 
-    -- AutoDive seguro: aplica velocidade sem forcar CFrame pro chao
     if CFG.autoDiveEnabled and State.hrp and State.hrp.Parent and (tick() - State.lastDive >= CFG.diveCooldown) then
         local rDive = math.max(CFG.diveReach, CFG.reach)
         for _, ball in ipairs(list) do
@@ -514,15 +518,14 @@ local function triggerGkActionForTool(tool)
                 local dist = toBall.Magnitude
                 if dist <= rDive then
                     applyReachZoneToBalls(rDive, "tool")
-                    if dist > 2.2 then
+                    if dist > 2.5 then
                         State.lastDive = tick()
                         local flatDir = Vector3.new(toBall.X, 0, toBall.Z)
                         if flatDir.Magnitude < 0.05 then flatDir = aimDir end
                         flatDir = flatDir.Unit
-                        local yBoost = math.clamp(CFG.diveUpForce * 0.45, 4, CFG.diveUpForce)
-                        local diveVel = Vector3.new(flatDir.X * CFG.diveSpeed, yBoost, flatDir.Z * CFG.diveSpeed)
+                        local diveVel = Vector3.new(flatDir.X * math.min(CFG.diveSpeed, 75), math.clamp(CFG.diveUpForce * 0.35, 3, 18), flatDir.Z * math.min(CFG.diveSpeed, 75))
                         pcall(function()
-                            State.hrp.AssemblyLinearVelocity = State.hrp.AssemblyLinearVelocity:Lerp(diveVel, 0.50)
+                            State.hrp.AssemblyLinearVelocity = State.hrp.AssemblyLinearVelocity:Lerp(diveVel, 0.35)
                         end)
                         break
                     end
@@ -534,7 +537,7 @@ end
 
 local function onPlayerActionTriggered()
     local now = tick()
-    if now - State.lastActionPulse < 0.06 then return end
+    if now - State.lastActionPulse < 0.09 then return end
     State.lastActionPulse = now
 
     local tool = getEquippedTool()
@@ -560,6 +563,7 @@ end
 local function hookToolActions(tool)
     if not tool or not tool:IsA("Tool") or State.toolConns[tool] then return end
     pcall(function()
+        tool.Enabled = true
         State.toolConns[tool] = tool.Activated:Connect(onPlayerActionTriggered)
     end)
 end
@@ -581,66 +585,95 @@ local function bindPlayerTools()
 end
 
 local function fixToolsAfterRTP(showNotif)
-    pcall(function()
-        refreshCharacter()
-        State.activeGkTool = nil
-        State.controlTargetBall = nil
-        State.followTargetBall = nil
-        State.lastActionPulse = 0
-        State.lastGkActionTime = 0
-        State.lastReachStep = 0
-        State.lastKick = 0
-        State.lastCatch = 0
-        State.lastDive = 0
-        State.lastSpam = 0
-        State.spinAngle = 0
-        State.skillPhase = 0
-        State.skillTimer = 0
-
-        if State.humanoid then
-            State.humanoid.PlatformStand = false
-            State.humanoid.Sit = false
+    if State.rtpBusy then return end
+    State.rtpBusy = true
+    task.spawn(function()
+        for attempt = 1, 3 do
             pcall(function()
-                State.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-            end)
-        end
+                refreshCharacter()
+                State.activeGkTool = nil
+                State.controlTargetBall = nil
+                State.followTargetBall = nil
+                State.lastActionPulse = 0
+                State.lastGkActionTime = 0
+                State.lastReachStep = 0
+                State.lastKick = 0
+                State.lastCatch = 0
+                State.lastDive = 0
+                State.lastSpam = 0
+                State.spinAngle = 0
+                State.skillPhase = 0
+                State.skillTimer = 0
 
-        bindPlayerTools()
-
-        local backpack = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
-        if backpack then
-            for _, item in ipairs(backpack:GetChildren()) do
-                if item:IsA("Tool") then
-                    item.Enabled = true
+                if State.humanoid then
+                    State.humanoid.PlatformStand = false
+                    State.humanoid.Sit = false
                     pcall(function()
-                        if item:GetAttribute("Debounce") == true then item:SetAttribute("Debounce", false) end
-                        if item:GetAttribute("OnCooldown") == true then item:SetAttribute("OnCooldown", false) end
+                        State.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
                     end)
                 end
-            end
-        end
-        local eq = getEquippedTool()
-        if eq then
-            eq.Enabled = true
-            pcall(function()
-                if eq:GetAttribute("Debounce") == true then eq:SetAttribute("Debounce", false) end
-                if eq:GetAttribute("OnCooldown") == true then eq:SetAttribute("OnCooldown", false) end
-            end)
-        end
 
-        scanBalls(true)
+                bindPlayerTools()
+
+                local backpack = LocalPlayer and LocalPlayer:FindFirstChildOfClass("Backpack")
+                if backpack then
+                    for _, item in ipairs(backpack:GetChildren()) do
+                        if item:IsA("Tool") then
+                            item.Enabled = true
+                            pcall(function()
+                                if item:GetAttribute("Debounce") == true then item:SetAttribute("Debounce", false) end
+                                if item:GetAttribute("OnCooldown") == true then item:SetAttribute("OnCooldown", false) end
+                            end)
+                        end
+                    end
+                end
+                local eq = getEquippedTool()
+                if eq then
+                    eq.Enabled = true
+                    pcall(function()
+                        if eq:GetAttribute("Debounce") == true then eq:SetAttribute("Debounce", false) end
+                        if eq:GetAttribute("OnCooldown") == true then eq:SetAttribute("OnCooldown", false) end
+                    end)
+                end
+
+                scanBalls(true)
+            end)
+            task.wait(0.35)
+        end
+        State.rtpBusy = false
+        if showNotif then
+            notify("ZUNO HUB V3.9.7", "Tools religadas e personagem recuperado!", 2.5)
+        end
     end)
-    if showNotif then
-        notify("ZUNO HUB V3.9.6", "Tools e personagem resetados (Fix RTP).", 2.5)
+end
+
+local function guardAgainstFloorSink()
+    if not State.hrp or not State.hrp.Parent or not State.humanoid then return end
+    local state = State.humanoid:GetState()
+    local badState = (state == Enum.HumanoidStateType.FallingDown or state == Enum.HumanoidStateType.Ragdoll)
+    if badState then
+        pcall(function()
+            State.humanoid.PlatformStand = false
+            State.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end)
+    end
+    if State.lastSafePos and State.hrp.Position.Y < (State.lastSafePos.Y - 6) then
+        pcall(function()
+            State.hrp.CFrame = CFrame.new(State.lastSafePos + Vector3.new(0, 2.5, 0))
+            State.hrp.AssemblyLinearVelocity = Vector3.zero
+            State.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end)
+    elseif State.hrp.Position.Y > -40 then
+        State.lastSafePos = State.hrp.Position
     end
 end
 
 local function stepSpamTools()
     if not CFG.spamToolsEnabled then return end
     local now = tick()
-    if now - State.lastSpam < math.max(CFG.spamInterval, 0.14) then return end
+    if now - State.lastSpam < math.max(CFG.spamInterval, 0.20) then return end
     local tool = getEquippedTool()
-    if not tool then return end
+    if not tool or tool.Enabled == false then return end
     State.lastSpam = now
     safeClearToolDebounce(tool)
     pcall(function()
@@ -820,8 +853,8 @@ local function stepAutoFollow()
     if not CFG.autoFollowEnabled then return end
     local now = tick()
     if now - State.lastFollowMove < CFG.followCooldown then return end
-    if not State.hrp or not State.hrp.Parent then refreshCharacter() end
-    if not State.hrp then return end
+    if not State.hrp or not State.hrp.Parent or not State.humanoid then refreshCharacter() end
+    if not State.hrp or not State.humanoid then return end
 
     if not State.followTargetBall or not State.followTargetBall.Parent then
         State.followTargetBall = getClosestBall()
@@ -829,19 +862,11 @@ local function stepAutoFollow()
 
     local target = State.followTargetBall
     if target and target.Parent then
-        local delta = target.Position - State.hrp.Position
-        local flat = Vector3.new(delta.X, 0, delta.Z)
-        local dist = flat.Magnitude
+        local dist = (target.Position - State.hrp.Position).Magnitude
         if dist > CFG.followStopDist then
             State.lastFollowMove = now
-            local dir = flat.Unit
-            local stepSpeed = math.clamp(dist * 3.2, 14, 28)
-            local dtStep = math.clamp(State.dt or 0.016, 0.005, 0.05)
-            local moveDist = math.min(stepSpeed * dtStep, math.max(dist - CFG.followStopDist, 0))
             pcall(function()
-                local nextPos = State.hrp.Position + (dir * moveDist)
-                State.hrp.CFrame = CFrame.lookAt(nextPos, nextPos + dir)
-                State.hrp.AssemblyLinearVelocity = Vector3.new(dir.X * stepSpeed, State.hrp.AssemblyLinearVelocity.Y, dir.Z * stepSpeed)
+                State.humanoid:MoveTo(target.Position)
             end)
         end
     end
@@ -853,7 +878,8 @@ local function teleportToClosestBall()
     local closest = getClosestBall()
     if closest then
         pcall(function()
-            State.hrp.CFrame = closest.CFrame * CFrame.new(0, 3, 0)
+            State.hrp.CFrame = closest.CFrame * CFrame.new(0, 3.5, 0)
+            State.hrp.AssemblyLinearVelocity = Vector3.zero
         end)
     end
 end
@@ -886,9 +912,10 @@ end
 
 local function stepSpin()
     if not CFG.spinEnabled or not State.hrp or not State.hrp.Parent then return end
-    State.spinAngle += (State.dt or 0.016) * CFG.spinSpeed * 2.5
+    State.spinAngle += (State.dt or 0.016) * CFG.spinSpeed * 2.0
     pcall(function()
-        State.hrp.CFrame = CFrame.new(State.hrp.Position) * CFrame.Angles(0, State.spinAngle, 0)
+        local pos = State.hrp.Position
+        State.hrp.CFrame = CFrame.new(pos) * CFrame.Angles(0, State.spinAngle, 0)
     end)
 end
 
@@ -901,17 +928,13 @@ local function stepSkillMode()
             State.skillTimer = 0
             State.skillPhase = (State.skillPhase + 1) % 4
         end
-        local s = math.sin(State.skillTimer * math.pi) * 1.6
+        local s = math.sin(State.skillTimer * math.pi) * 1.4
         local offset
         if State.skillPhase == 0 then offset = State.hrp.CFrame.LookVector * s
         elseif State.skillPhase == 1 then offset = State.hrp.CFrame.RightVector * s
         elseif State.skillPhase == 2 then offset = -State.hrp.CFrame.RightVector * s
         else offset = -State.hrp.CFrame.LookVector * s end
-        local goalPos = State.hrp.Position + offset + Vector3.new(0, -1.3, 0)
-        pcall(function()
-            closest.CFrame = CFrame.new(closest.Position:Lerp(goalPos, 0.25), closest.Position)
-            closest.AssemblyLinearVelocity = Vector3.zero
-        end)
+        gentleBallImpulse(closest, offset * 8, 0.25)
     end
 end
 
@@ -1194,7 +1217,7 @@ local function buildInterface()
     titleLbl.Size = UDim2.new(0.7, 0, 1, 0)
     titleLbl.Position = UDim2.new(0, 14, 0, 0)
     titleLbl.BackgroundTransparency = 1
-    titleLbl.Text = "ZUNO HUB V3.9.6 (FIX RTP)"
+    titleLbl.Text = "ZUNO HUB V3.9.7 (ANTI-AFUNDAR)"
     titleLbl.TextColor3 = C_TEXT
     titleLbl.TextSize = 15
     titleLbl.Font = Enum.Font.GothamBold
@@ -1442,7 +1465,7 @@ local function buildInterface()
     -- Bola & Chute
     addButton(pageBall, "Fix Tools / Desbugar (Pos-RTP)", function() fixToolsAfterRTP(true) end)
     local tNoCd = addToggle(pageBall, "Limpar Debounce Local (Tools)", CFG.noToolCooldown, function(v) CFG.noToolCooldown = v end)
-    local tSpamTools = addToggle(pageBall, "Spam Tools Seguro (0.18s)", CFG.spamToolsEnabled, function(v) CFG.spamToolsEnabled = v end)
+    local tSpamTools = addToggle(pageBall, "Spam Tools Seguro (0.22s)", CFG.spamToolsEnabled, function(v) CFG.spamToolsEnabled = v end)
     local tAutoBall = addToggle(pageBall, "AutoBall (Suave)", CFG.autoBallEnabled, function(v) CFG.autoBallEnabled = v end)
     local sMag = addSlider(pageBall, "Forca AutoBall", 10, 300, CFG.magneticStrength, "pwr", function(v) CFG.magneticStrength = v end)
     local tKick = addToggle(pageBall, "Super Chute", CFG.kickEnabled, function(v) CFG.kickEnabled = v end)
@@ -1505,7 +1528,7 @@ local function buildInterface()
         tAutoDive:Set(CFG.autoDiveEnabled, true) sDiveReach:Set(CFG.diveReach, true) sDiveSpeed:Set(CFG.diveSpeed, true) sDiveUp:Set(CFG.diveUpForce, true)
         tAimbot:Set(CFG.aimbotEnabled, true) sAimSmooth:Set(CFG.aimbotSmoothness, true) sAimDist:Set(CFG.aimbotMaxDist, true)
         tAngleBar:Set(CFG.angleBarEnabled, true) sAngleTarget:Set(CFG.angleBarTargetPct, true)
-        notify("ZUNO HUB V3.9.6", "Configuracoes resetadas.", 2)
+        notify("ZUNO HUB V3.9.7", "Configuracoes resetadas.", 2)
     end)
 
     -- Espectar
@@ -1665,7 +1688,7 @@ pcall(function() scanBalls(true) end)
 
 if LocalPlayer then
     LocalPlayer.CharacterAdded:Connect(function()
-        task.wait(0.5)
+        task.wait(0.35)
         fixToolsAfterRTP(false)
         if CFG.rgbEnabled then pcall(startRGB) end
     end)
@@ -1674,6 +1697,8 @@ end
 RunService.RenderStepped:Connect(function(delta)
     State.dt = delta or 0.016
     pcall(function()
+        guardAgainstFloorSink()
+
         if State.spectateEnabled and State.spectateTarget then
             local tHead = State.spectateTarget.Character and State.spectateTarget.Character:FindFirstChild("Head")
             if not tHead then
@@ -1712,4 +1737,4 @@ task.spawn(function()
     end
 end)
 
-notify("ZUNO HUB V3.9.6", uiOk and "Anti-bug no spam + Auto-Fix no RTP ativo!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
+notify("ZUNO HUB V3.9.7", uiOk and "Anti-afundar + Fix RTP ativo!" or "Hub carregado (verifique PlayerGui/CoreGui).", 3)
